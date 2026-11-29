@@ -47,7 +47,9 @@ class _PullScreenState extends State<PullScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PopScope(
+      canPop: !_busy,
+      child: Scaffold(
       appBar: AppBar(title: const Text('Download the latest data')),
       body: LoadView<PullPreview>(
         where: 'PullScreen',
@@ -68,6 +70,12 @@ class _PullScreenState extends State<PullScreen> {
             body: PageBody(
               maxWidth: 760,
               children: [
+                if (_busy)
+                  const NoticeBanner(
+                    'Downloading and saving the latest server data to this device. Please keep this screen open until it finishes.',
+                    icon: Icons.sync,
+                    tone: StatusTone.warn,
+                  ),
                 if (wide)
                   Align(
                     alignment: Alignment.centerRight,
@@ -136,6 +144,7 @@ class _PullScreenState extends State<PullScreen> {
           );
         },
       ),
+    ),
     );
   }
 }

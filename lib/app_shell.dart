@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'core/console/console_session.dart';
+import 'core/models/theme_settings.dart';
 import 'ui/auth/change_password_screen.dart';
 import 'ui/auth/sign_in_screen.dart';
 import 'ui/basa_scope.dart';
@@ -56,6 +57,44 @@ class BasaApp extends StatefulWidget {
 }
 
 class _BasaAppState extends State<BasaApp> {
+  // Snapshot of what actually affects the root MaterialApp, so routine
+  // ViewModel log lines fired into the debug console don't trigger hundreds
+  // of full-app + ThemeData rebuilds per second.
+  bool? _lastSignedIn;
+  String? _lastUserId;
+  bool? _lastMustChange;
+  ThemeModeChoice? _lastMode;
+  Map<String, int>? _lastLightColors;
+  Map<String, int>? _lastDarkColors;
+  ThemeData? _cachedLightTheme;
+  ThemeData? _cachedDarkTheme;
+
+  void _syncThemes(ThemeSettings t) {
+    if (_cachedLightTheme == null || !mapEquals(_lastLightColors, t.light)) {
+      _lastLightColors = Map<String, int>.of(t.light);
+      _cachedLightTheme = basaThemeData(Brightness.light, _lastLightColors!);
+    }
+    if (_cachedDarkTheme == null || !mapEquals(_lastDarkColors, t.dark)) {
+      _lastDarkColors = Map<String, int>.of(t.dark);
+      _cachedDarkTheme = basaThemeData(Brightness.dark, _lastDarkColors!);
+    }
+  }
+
+  /// Called by DebugConsoleShell on session notifications (both commands and
+  /// ViewModel log lines): rebuilds only when auth or theme settings changed.
+  void _onConsoleEvent() {
+    final auth = widget.vms.auth;
+    final t = widget.vms.theme.current();
+    final changed =
+        auth.isSignedIn != _lastSignedIn ||
+        auth.currentUser?.id != _lastUserId ||
+        auth.mustChangePassword != _lastMustChange ||
+        t.mode != _lastMode ||
+        !mapEquals(_lastLightColors, t.light) ||
+        !mapEquals(_lastDarkColors, t.dark);
+    if (changed && mounted) setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
     // Not signed in: the sign-in screen. Signing in or out rebuilds here, and
@@ -71,6 +110,11 @@ class _BasaAppState extends State<BasaApp> {
     // Read on every build (a synchronous read of the saved file's copy), so a
     // change from the Colours screen or a theme-* console command both show.
     final theme = widget.vms.theme.current();
+    _syncThemes(theme);
+    _lastSignedIn = auth.isSignedIn;
+    _lastUserId = auth.currentUser?.id;
+    _lastMustChange = auth.mustChangePassword;
+    _lastMode = theme.mode;
     // Above MaterialApp, so every route sees the ViewModels.
     return BasaScope(
       vms: widget.vms,
@@ -80,8 +124,8 @@ class _BasaAppState extends State<BasaApp> {
         child: MaterialApp(
           title: widget.title,
           debugShowCheckedModeBanner: false,
-          theme: basaThemeData(Brightness.light, theme.light),
-          darkTheme: basaThemeData(Brightness.dark, theme.dark),
+          theme: _cachedLightTheme,
+          darkTheme: _cachedDarkTheme,
           themeMode: basaThemeMode(theme.mode),
           // No console in shipped release builds: basaHasConsole is a constant, so
           // the compiler drops the console from them.
@@ -89,7 +133,7 @@ class _BasaAppState extends State<BasaApp> {
               ? DebugConsoleShell(
                   session: widget.session,
                   theme: widget.isTutorBuild ? ConsoleTheme.tutor : ConsoleTheme.admin,
-                  onCommandRun: () => setState(() {}), // rebuilds everything below
+                  onCommandRun: _onConsoleEvent,
                   child: home,
                 )
               : home,

@@ -8,8 +8,9 @@
 // Theme.of(context).colorScheme.primary. Roles not listed here are derived
 // from `primary` by Flutter (ColorScheme.fromSeed).
 //
-// Look: paper and ink. Warm off-white pages, deep school-blue ink, a pencil
-// ochre for highlights and a chalkboard green for "ready / done".
+// Look: Electric Calm enterprise SaaS — crisp slate-gray & pure white light
+// surfaces (deep obsidian-slate in dark mode), restrained cobalt blue primary,
+// WCAG AA emerald success, amber attention and crimson error accents.
 import 'package:flutter/material.dart';
 
 /// One colour the user can change.
@@ -34,35 +35,35 @@ class BasaColor {
 
 /// Every colour the user can change, in the order the Colours screen shows them.
 const List<BasaColor> basaColors = [
-  BasaColor('primary', 'Primary', 'main buttons, selected items, links', light: 0xFF1F4E8C, dark: 0xFFA9C7F5),
-  BasaColor('onPrimary', 'Text on primary', 'text and icons on primary', light: 0xFFFFFFFF, dark: 0xFF0B2547),
+  BasaColor('primary', 'Primary', 'main buttons, selected items, links', light: 0xFF2563EB, dark: 0xFF60A5FA),
+  BasaColor('onPrimary', 'Text on primary', 'text and icons on primary', light: 0xFFFFFFFF, dark: 0xFF0A1E42),
   BasaColor(
     'primaryContainer',
     'Primary container',
     'highlighted cards, selected chips',
-    light: 0xFFD6E3FA,
-    dark: 0xFF1A3D6E,
+    light: 0xFFE8F0FE,
+    dark: 0xFF1B3358,
   ),
   BasaColor(
     'onPrimaryContainer',
     'Text on primary container',
     'text on highlighted cards',
-    light: 0xFF0B2547,
-    dark: 0xFFD6E3FA,
+    light: 0xFF102A63,
+    dark: 0xFFDBEAFE,
   ),
-  BasaColor('secondary', 'Accent', 'secondary actions, badges', light: 0xFFA75F0B, dark: 0xFFF2B866),
-  BasaColor('onSecondary', 'Text on accent', 'text and icons on the accent', light: 0xFFFFFFFF, dark: 0xFF3D2200),
-  BasaColor('secondaryContainer', 'Accent container', 'notices, pending items', light: 0xFFFFE3BF, dark: 0xFF5C3A08),
-  BasaColor('onSecondaryContainer', 'Text on accent container', 'text on notices', light: 0xFF3D2200, dark: 0xFFFFE3BF),
-  BasaColor('tertiary', 'Success', 'online, done, ready', light: 0xFF2E7D5B, dark: 0xFF86D3AE),
-  BasaColor('onTertiary', 'Text on success', 'text and icons on success', light: 0xFFFFFFFF, dark: 0xFF00391F),
-  BasaColor('error', 'Error', 'errors and refusals', light: 0xFFB3261E, dark: 0xFFF2B8B5),
-  BasaColor('onError', 'Text on error', 'text and icons on error', light: 0xFFFFFFFF, dark: 0xFF601410),
-  BasaColor('surface', 'Background', 'the page behind everything', light: 0xFFFBF8F2, dark: 0xFF16181C),
-  BasaColor('onSurface', 'Text', 'normal text and icons', light: 0xFF1C1B1A, dark: 0xFFE6E2DC),
-  BasaColor('onSurfaceVariant', 'Muted text', 'labels, hints, secondary text', light: 0xFF4E4A44, dark: 0xFFC2BCB2),
-  BasaColor('surfaceContainer', 'Card', 'cards, fields, menus', light: 0xFFF1ECE3, dark: 0xFF22252B),
-  BasaColor('outline', 'Border', 'borders and dividers', light: 0xFF8A847A, dark: 0xFF8E8A83),
+  BasaColor('secondary', 'Accent', 'secondary actions, badges', light: 0xFFB45309, dark: 0xFFFBBF24),
+  BasaColor('onSecondary', 'Text on accent', 'text and icons on the accent', light: 0xFFFFFFFF, dark: 0xFF3B1D00),
+  BasaColor('secondaryContainer', 'Accent container', 'notices, pending items', light: 0xFFFEF3C7, dark: 0xFF422A07),
+  BasaColor('onSecondaryContainer', 'Text on accent container', 'text on notices', light: 0xFF451A03, dark: 0xFFFEF3C7),
+  BasaColor('tertiary', 'Success', 'online, done, ready', light: 0xFF047857, dark: 0xFF34D399),
+  BasaColor('onTertiary', 'Text on success', 'text and icons on success', light: 0xFFFFFFFF, dark: 0xFF022C22),
+  BasaColor('error', 'Error', 'errors and refusals', light: 0xFFDC2626, dark: 0xFFF87171),
+  BasaColor('onError', 'Text on error', 'text and icons on error', light: 0xFFFFFFFF, dark: 0xFF450A0A),
+  BasaColor('surface', 'Background', 'the page behind everything', light: 0xFFF8FAFC, dark: 0xFF0B0F19),
+  BasaColor('onSurface', 'Text', 'normal text and icons', light: 0xFF0F172A, dark: 0xFFF1F5F9),
+  BasaColor('onSurfaceVariant', 'Muted text', 'labels, hints, secondary text', light: 0xFF475569, dark: 0xFF94A3B8),
+  BasaColor('surfaceContainer', 'Card', 'cards, fields, menus', light: 0xFFF1F5F9, dark: 0xFF131A29),
+  BasaColor('outline', 'Border', 'borders and dividers', light: 0xFFCBD5E1, dark: 0xFF334155),
 ];
 
 /// Default value of [name] in [b]; null when the app has no such colour.
@@ -80,6 +81,10 @@ ColorScheme basaColorScheme(Brightness b, Map<String, int> changes) {
   final surface = c('surface');
   final container = c('surfaceContainer');
   final onSurface = c('onSurface');
+  final isLight = b == Brightness.light;
+  // In light mode cards (surfaceContainerLowest) are pure crisp white sitting
+  // on the cool slate canvas; in dark mode cards lift clearly above the canvas.
+  final cardBg = isLight ? Color.lerp(surface, const Color(0xFFFFFFFF), 0.92)! : container;
   return ColorScheme.fromSeed(seedColor: c('primary'), brightness: b).copyWith(
     primary: c('primary'),
     onPrimary: c('onPrimary'),
@@ -97,12 +102,11 @@ ColorScheme basaColorScheme(Brightness b, Map<String, int> changes) {
     onSurface: onSurface,
     onSurfaceVariant: c('onSurfaceVariant'),
     outline: c('outline'),
-    outlineVariant: Color.lerp(c('outline'), surface, 0.55),
-    // The container steps follow the two colours the user can set.
-    surfaceContainerLowest: Color.lerp(surface, container, 0.0),
-    surfaceContainerLow: Color.lerp(surface, container, 0.5),
+    outlineVariant: isLight ? Color.lerp(c('outline'), surface, 0.35) : Color.lerp(c('outline'), surface, 0.45),
+    surfaceContainerLowest: cardBg,
+    surfaceContainerLow: isLight ? Color.lerp(surface, container, 0.55) : Color.lerp(surface, container, 0.65),
     surfaceContainer: container,
-    surfaceContainerHigh: Color.lerp(container, onSurface, 0.04),
-    surfaceContainerHighest: Color.lerp(container, onSurface, 0.08),
+    surfaceContainerHigh: Color.lerp(container, onSurface, isLight ? 0.04 : 0.06),
+    surfaceContainerHighest: Color.lerp(container, onSurface, isLight ? 0.08 : 0.11),
   );
 }

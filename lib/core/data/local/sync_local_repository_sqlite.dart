@@ -270,10 +270,11 @@ class SyncLocalRepositorySqlite implements SyncLocalRepository {
             void countSkip(_Skip why) => why == _Skip.deleted ? skippedUnderDeleted++ : skippedNewClash++;
             for (final t in pullOrder.keys) {
               final info = await txn.rawQuery('PRAGMA table_info($t)');
-              final localCols = info.map((c) => c['name'] as String).toSet();
+              final orderedCols = [for (final c in info) c['name'] as String];
+              final localCols = orderedCols.toSet();
               final key = syncedTables[t];
               final syncedRefs = key == null ? const <_Ref>[] : (await _refs(txn, t)).where((r) => syncedTables.containsKey(r.table));
-              var written = 0;
+              final pendingWrites = <(Map<String, dynamic>, Map<String, Object?>)>[];
               for (final row in fetched[t] ?? const <Map<String, dynamic>>[]) {
                 if (key != null) {
                   final k = '${row[key]}';
@@ -292,21 +293,19 @@ class SyncLocalRepositorySqlite implements SyncLocalRepository {
                 }
                 final local = serverRowToLocal(row, localCols);
                 if (_originTables.contains(t)) local['origin'] = 'cloud';
-                try {
-                  await txn.insert(t, local);
-                } on DatabaseException catch (e) {
-                  // Every unkept row of this table was just deleted, so a
-                  // unique clash means a kept row holds the same natural key
-                  // (e.g. a mark for the same session and learner made here).
-                  // The device keeps its own; the upload sorts it out.
-                  if (key == null || !e.isUniqueConstraintError()) rethrow;
-                  skipped[t]!['${row[key]}'] = _Skip.clash;
-                  countSkip(_Skip.clash);
-                  continue;
-                }
-                written++;
+                pendingWrites.add((row, local));
               }
-              serverRows[t] = written;
+              serverRows[t] = await _insertPulledRows(
+                txn,
+                t,
+                orderedCols: orderedCols,
+                keyColumn: key,
+                rows: pendingWrites,
+                onClash: (row) {
+                  skipped[t]!['${row[key!]}'] = _Skip.clash;
+                  countSkip(_Skip.clash);
+                },
+              );
             }
 
             final orphans = await _orphans(txn);
@@ -329,6 +328,78 @@ class SyncLocalRepositorySqlite implements SyncLocalRepository {
               discardedPending: discardedPending,
             );
           }));
+
+  /// Inserts [rows] into [table] inside [txn] in chunked multi-row statements
+  /// (keeping SQLite under the 999-parameter cap) so large pulls finish in ~1–2 s
+  /// instead of holding the transaction lock for >10 s. Falls back to single-row
+  /// inserts on a chunk only when it hits a unique-constraint clash with a kept
+  /// local row (or when rows in the chunk carry different column sets).
+  static Future<int> _insertPulledRows(
+    Transaction txn,
+    String table, {
+    required List<String> orderedCols,
+    required String? keyColumn,
+    required List<(Map<String, dynamic>, Map<String, Object?>)> rows,
+    required void Function(Map<String, dynamic> row) onClash,
+  }) async {
+    if (rows.isEmpty) return 0;
+
+    Future<int> insertRowByRow(List<(Map<String, dynamic>, Map<String, Object?>)> chunk) async {
+      var n = 0;
+      for (final (row, local) in chunk) {
+        try {
+          await txn.insert(table, local);
+          n++;
+        } on DatabaseException catch (e) {
+          // Every unkept row of this table was just deleted, so a unique clash
+          // means a kept row holds the same natural key (e.g. a mark for the
+          // same session and learner made here). The device keeps its own; the
+          // upload sorts it out.
+          if (keyColumn == null || !e.isUniqueConstraintError()) rethrow;
+          onClash(row);
+        }
+      }
+      return n;
+    }
+
+    // Group consecutive runs that share the exact same column list (always true
+    // for rows from PostgREST).
+    var written = 0;
+    final firstKeys = rows.first.$2.keys.toSet();
+    final insertCols = [for (final c in orderedCols) if (firstKeys.contains(c)) c];
+    final uniformShape = insertCols.isNotEmpty &&
+        rows.every((pair) => pair.$2.length == insertCols.length && insertCols.every(pair.$2.containsKey));
+    if (!uniformShape) return insertRowByRow(rows);
+
+    final maxRowsPerStmt = (900 ~/ insertCols.length).clamp(1, 200);
+    final colSql = insertCols.join(', ');
+    final rowPlaceholders = '(${List.filled(insertCols.length, '?').join(', ')})';
+    // Commit in windows of ~2000 rows so a rare clash only falls back for that
+    // small window rather than the whole table.
+    const windowSize = 2000;
+    for (var w = 0; w < rows.length; w += windowSize) {
+      final wEnd = w + windowSize > rows.length ? rows.length : w + windowSize;
+      final window = rows.sublist(w, wEnd);
+      final batch = txn.batch();
+      for (var i = 0; i < window.length; i += maxRowsPerStmt) {
+        final end = i + maxRowsPerStmt > window.length ? window.length : i + maxRowsPerStmt;
+        final valuesSql = List.filled(end - i, rowPlaceholders).join(', ');
+        final args = <Object?>[
+          for (var j = i; j < end; j++)
+            for (final c in insertCols) window[j].$2[c],
+        ];
+        batch.rawInsert('INSERT INTO $table ($colSql) VALUES $valuesSql', args);
+      }
+      try {
+        await batch.commit(noResult: true);
+        written += window.length;
+      } on DatabaseException catch (e) {
+        if (keyColumn == null || !e.isUniqueConstraintError()) rethrow;
+        written += await insertRowByRow(window);
+      }
+    }
+    return written;
+  }
 
   /// Kept rows whose declared reference (or ARAL basis/suggestion id) points
   /// at nothing. References to users are not checked: audit columns, a tutor

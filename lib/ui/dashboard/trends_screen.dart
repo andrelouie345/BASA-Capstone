@@ -1,18 +1,44 @@
 // lib/ui/dashboard/trends_screen.dart
 // Trends (docs/handoff/screens/dashboard.md): a tutor sees their own ARAL
-// activity (sessions, attendance); admins and coordinators pick a section,
-// their school or the region and see Phil-IRI bands, round completion, CRLA
-// profiles, ARAL exits and activity.
+// activity (sessions, attendance); admins and coordinators see their school
+// (or the region / a chosen school for the superadmin) with categorized
+// Phil-IRI completion & Form 2b bands, CRLA reading profiles, ARAL progress
+// since start (CRLA & Phil-IRI), ARAL exits, and monthly activity.
 import 'package:flutter/material.dart';
 
+import '../../core/models/aral_progress.dart' show AralLearnerProgress;
 import '../../core/models/report_setting.dart' show PhilIriValueList;
-import '../../core/models/section.dart';
+import '../../core/models/school.dart';
 import '../../core/models/trend_chart.dart';
 import '../../viewmodels/nla_report_viewmodel.dart' show nlaValuesLabel;
+import '../common/error_display.dart';
 import '../common/pickers.dart';
 import '../common/screen_kit.dart';
 import '../common/signed_in_user.dart';
+import '../theme/basa_theme.dart';
+import 'dashboard_bento.dart';
 import 'trend_chart_view.dart';
+
+/// Category tabs on the Coordinator / Admin Trends screen.
+enum TrendCategoryTab {
+  all('All', Icons.dashboard_customize_outlined),
+  philIri('Phil-IRI', Icons.menu_book_outlined),
+  crla('CRLA', Icons.record_voice_over_outlined),
+  aral('ARAL', Icons.trending_up_rounded);
+
+  final String label;
+  final IconData icon;
+  const TrendCategoryTab(this.label, this.icon);
+}
+
+const List<String> kTrendsRoundFilters = ['All', 'BOSY', 'MOSY', 'EOSY'];
+
+const List<(String? code, String label)> _crlaVariantOptions = [
+  (null, 'All languages'),
+  ('mt', 'Mother Tongue'),
+  ('fil', 'Filipino'),
+  ('eng', 'English'),
+];
 
 class TrendsScreen extends StatefulWidget {
   const TrendsScreen({super.key});
@@ -21,120 +47,1064 @@ class TrendsScreen extends StatefulWidget {
   State<TrendsScreen> createState() => _TrendsScreenState();
 }
 
-enum _ScopeKind { school, section, region }
-
 class _TrendsScreenState extends State<TrendsScreen> {
   String? _year;
-  _ScopeKind _kind = _ScopeKind.school;
-  Section? _section;
+  int? _superadminSchoolId; // null = All schools (Region) for superadmin
+  String? _crlaVariant;
+  TrendCategoryTab _tab = TrendCategoryTab.all;
+  String _roundFilter = 'All';
+  int _reload = 0;
 
   @override
   Widget build(BuildContext context) {
     final me = vmsOf(context).auth.currentUser;
     final admin = me != null && isAdminOrCoordinator(me);
-    final TrendScope? scope = !admin
+    final isSuperadmin = admin && me.schoolId == null;
+
+    final TrendScope scope = !admin
         ? TutorScope(me?.id)
-        : switch (_kind) {
-            _ScopeKind.school => me.schoolId == null ? const RegionScope() : SchoolScope(me.schoolId!),
-            _ScopeKind.region => const RegionScope(),
-            _ScopeKind.section => _section == null ? null : SectionScope(_section!.id!),
-          };
+        : me.schoolId != null
+        ? SchoolScope(me.schoolId!)
+        : (_superadminSchoolId == null ? const RegionScope() : SchoolScope(_superadminSchoolId!));
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Trends')),
-      body: PageBody(
-        maxWidth: 1200,
-        children: [
-          FilterBar(children: [
-            SchoolYearPicker(value: _year, onChanged: (y) => setState(() => _year = y)),
-            if (admin)
-              SegmentedButton<_ScopeKind>(
-                showSelectedIcon: false,
-                segments: [
-                  ButtonSegment(value: _ScopeKind.school, label: Text(me.schoolId == null ? 'All schools' : 'My school')),
-                  const ButtonSegment(value: _ScopeKind.section, label: Text('A section')),
-                  if (me.schoolId == null) const ButtonSegment(value: _ScopeKind.region, label: Text('Region')),
-                ],
-                selected: {_kind},
-                onSelectionChanged: (s) => setState(() => _kind = s.first),
-              ),
-            if (admin && _kind == _ScopeKind.section)
-              SectionPicker(value: _section, onChanged: (s) => setState(() => _section = s)),
-          ]),
-          if (_year == null)
-            const EmptyNote('Pick a school year to see its trends.', icon: Icons.insights_outlined)
-          else if (scope == null)
-            const EmptyNote('Pick a section to see its trends.', icon: Icons.class_outlined),
-          if (_year != null && scope != null)
-            LoadView<(List<(TrendChart, bool)>, String?)>(
-              where: 'TrendsScreen',
-              reloadKey: '$_year-$_kind-${_section?.id}',
-              load: (vms) async {
-                final t = vms.trend, y = _year!;
-                final activity = await t.aralActivity(scope, y);
-                if (!admin) return ([(activity.sessions, false), (activity.attendance, false)], null);
-                // The band chart follows each school's Form 2b values switch.
-                final bandSchool = switch (scope) {
-                  SchoolScope(:final schoolId) => schoolId,
-                  SectionScope() => _section?.schoolId,
-                  _ => null,
-                };
-                final bandValues = bandSchool == null
-                    ? "Values: each school's own Form 2b setting (carried or actual)"
-                    : nlaValuesLabel(await vms.philIri.valueSource(bandSchool, PhilIriValueList.form2b));
-                return (
-                  [
-                    (await t.completion(scope, y), false),
-                    (await t.bandDistribution(scope, y), false),
-                    (await t.crlaProfiles(scope, y), false),
-                    (await t.aralExits(scope, y), false),
-                    (activity.sessions, false),
-                    (activity.attendance, false),
-                  ],
-                  bandValues,
-                );
-              },
-              builder: (context, loaded, _) {
-                final (charts, bandValues) = loaded;
-                // Same order as the load above.
-                final icons = charts.length == 2
-                    ? const [Icons.event_repeat, Icons.how_to_reg_outlined]
-                    : const [
-                        Icons.task_alt,
-                        Icons.stacked_bar_chart,
-                        Icons.record_voice_over_outlined,
-                        Icons.logout,
-                        Icons.event_repeat,
-                        Icons.how_to_reg_outlined,
-                      ];
-                return LayoutBuilder(
-                  builder: (context, box) {
-                    const gap = 12.0;
-                    final w = box.maxWidth >= 1000 ? (box.maxWidth - gap) / 2 : box.maxWidth;
-                    return Wrap(
-                      spacing: gap,
-                      runSpacing: gap,
-                      children: [
-                        for (var i = 0; i < charts.length; i++)
-                          SizedBox(
-                            width: w,
-                            child: Card(
-                              child: Padding(
-                                padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-                                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                                  TrendChartView(chart: charts[i].$1, percent: charts[i].$2, icon: icons[i % icons.length]),
-                                  // The Form 2b band chart (second in the admin list).
-                                  if (i == 1 && bandValues != null) ...[const SizedBox(height: 12), ValuesNote(bandValues)],
-                                ]),
-                              ),
-                            ),
-                          ),
-                      ],
-                    );
-                  },
-                );
-              },
+      appBar: AppBar(
+        title: const Text('Trends'),
+        actions: [
+          if (_year != null)
+            IconButton(
+              tooltip: 'Refresh trends',
+              icon: const Icon(Icons.refresh_rounded),
+              onPressed: () => setState(() => _reload++),
             ),
         ],
+      ),
+      body: PageBody(
+        maxWidth: 1220,
+        children: [
+          _TrendsTopHeader(
+            userName: me?.fullName,
+            roleSubtitle: !admin
+                ? 'Tutor ARAL Activity Trends'
+                : isSuperadmin
+                ? 'Regional & School Assessment Trends'
+                : 'Reading & ARAL Analytics',
+            year: _year,
+            onYearChanged: (y) => setState(() => _year = y),
+          ),
+          if (_year == null)
+            const EmptyNote('Pick a school year to see its trends.', icon: Icons.insights_outlined)
+          else if (!admin)
+            LoadView<_TutorTrendsData>(
+              where: 'TrendsScreen.tutor',
+              reloadKey: '$_year-$_reload',
+              loadingLabel: 'Loading your ARAL activity trends…',
+              load: (vms) async {
+                final activity = await vms.trend.aralActivity(scope, _year!);
+                School? school;
+                if (me?.schoolId != null) {
+                  try {
+                    final all = await vms.school.localSchools();
+                    school = all.where((s) => s.id == me!.schoolId).firstOrNull;
+                  } catch (_) {}
+                }
+                return _TutorTrendsData(
+                  sessions: activity.sessions,
+                  attendance: activity.attendance,
+                  school: school,
+                );
+              },
+              builder: (context, data, _) => _TutorTrendsView(
+                year: _year!,
+                data: data,
+              ),
+            )
+          else
+            LoadView<_AdminTrendsData>(
+              where: 'TrendsScreen.admin',
+              reloadKey: '$_year-$_superadminSchoolId-$_crlaVariant-$_reload',
+              loadingLabel: 'Loading reading & ARAL trend analytics…',
+              load: (vms) async {
+                final t = vms.trend;
+                final y = _year!;
+                List<School> schools = const [];
+                try {
+                  schools = await vms.school.localSchools();
+                } catch (_) {}
+
+                final activeSchoolId = me.schoolId ?? _superadminSchoolId;
+                final activeSchool = activeSchoolId == null
+                    ? null
+                    : schools.where((s) => s.id == activeSchoolId).firstOrNull;
+
+                Future<_SafeChart> safe(String fallbackTitle, Future<TrendChart> Function() fn) async {
+                  try {
+                    return _SafeChart(chart: await fn());
+                  } catch (e) {
+                    return _SafeChart(
+                      chart: TrendChart(fallbackTitle, const [], const []),
+                      error: errorMessageFor(e, where: 'TrendsScreen'),
+                    );
+                  }
+                }
+
+                final completion = await safe('Phil-IRI Round Completion', () => t.completion(scope, y));
+                final bands = await safe('Phil-IRI Form 2b Bands', () => t.bandDistribution(scope, y));
+                final crla = await safe(
+                  'CRLA Reading Profiles',
+                  () => t.crlaProfiles(scope, y, variant: _crlaVariant),
+                );
+                final aralCrla = await safe(
+                  'ARAL Progress Since Start (CRLA)',
+                  () => t.aralProgress(scope, y, instrument: AralLearnerProgress.crla),
+                );
+                final aralPhil = await safe(
+                  'ARAL Progress Since Start (Phil-IRI)',
+                  () => t.aralProgress(scope, y, instrument: AralLearnerProgress.philIri),
+                );
+                final exits = await safe('ARAL Exits (Division Report)', () => t.aralExits(scope, y));
+
+                _SafeChart sessionsChart;
+                _SafeChart attendanceChart;
+                try {
+                  final act = await t.aralActivity(scope, y);
+                  sessionsChart = _SafeChart(chart: act.sessions);
+                  attendanceChart = _SafeChart(chart: act.attendance);
+                } catch (e) {
+                  final err = errorMessageFor(e, where: 'TrendsScreen');
+                  sessionsChart = _SafeChart(chart: const TrendChart('ARAL Sessions per Month', [], []), error: err);
+                  attendanceChart = _SafeChart(
+                    chart: const TrendChart('ARAL Attendance per Month', [], []),
+                    error: err,
+                  );
+                }
+
+                String? bandValues;
+                try {
+                  if (activeSchoolId == null) {
+                    bandValues = "Values: each school's own Form 2b setting (carried or actual)";
+                  } else {
+                    bandValues = nlaValuesLabel(
+                      await vms.philIri.valueSource(activeSchoolId, PhilIriValueList.form2b),
+                    );
+                  }
+                } catch (_) {}
+
+                return _AdminTrendsData(
+                  schools: schools,
+                  activeSchool: activeSchool,
+                  completion: completion,
+                  bands: bands,
+                  crlaProfiles: crla,
+                  aralProgressCrla: aralCrla,
+                  aralProgressPhilIri: aralPhil,
+                  aralExits: exits,
+                  sessions: sessionsChart,
+                  attendance: attendanceChart,
+                  bandValues: bandValues,
+                );
+              },
+              builder: (context, data, _) => _AdminTrendsView(
+                year: _year!,
+                isSuperadmin: isSuperadmin,
+                selectedSchoolId: _superadminSchoolId,
+                onSchoolChanged: (id) => setState(() => _superadminSchoolId = id),
+                selectedCategory: _tab,
+                onCategoryChanged: (c) => setState(() => _tab = c),
+                selectedRound: _roundFilter,
+                onRoundChanged: (r) => setState(() => _roundFilter = r),
+                crlaVariant: _crlaVariant,
+                onCrlaVariantChanged: (v) => setState(() => _crlaVariant = v),
+                data: data,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+// ---- Data Holders ----
+
+class _SafeChart {
+  final TrendChart chart;
+  final String? error;
+  const _SafeChart({required this.chart, this.error});
+}
+
+class _TutorTrendsData {
+  final TrendChart sessions;
+  final TrendChart attendance;
+  final School? school;
+
+  const _TutorTrendsData({
+    required this.sessions,
+    required this.attendance,
+    this.school,
+  });
+}
+
+class _AdminTrendsData {
+  final List<School> schools;
+  final School? activeSchool;
+  final _SafeChart completion;
+  final _SafeChart bands;
+  final _SafeChart crlaProfiles;
+  final _SafeChart aralProgressCrla;
+  final _SafeChart aralProgressPhilIri;
+  final _SafeChart aralExits;
+  final _SafeChart sessions;
+  final _SafeChart attendance;
+  final String? bandValues;
+
+  const _AdminTrendsData({
+    required this.schools,
+    required this.activeSchool,
+    required this.completion,
+    required this.bands,
+    required this.crlaProfiles,
+    required this.aralProgressCrla,
+    required this.aralProgressPhilIri,
+    required this.aralExits,
+    required this.sessions,
+    required this.attendance,
+    this.bandValues,
+  });
+}
+
+// ---- Top Header & Identity Banner ----
+
+class _TrendsTopHeader extends StatelessWidget {
+  final String? userName;
+  final String roleSubtitle;
+  final String? year;
+  final ValueChanged<String?> onYearChanged;
+
+  const _TrendsTopHeader({
+    required this.userName,
+    required this.roleSubtitle,
+    required this.year,
+    required this.onYearChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final subtitle = userName != null && userName!.trim().isNotEmpty
+        ? '$userName · $roleSubtitle'
+        : roleSubtitle;
+
+    return LayoutBuilder(
+      builder: (context, c) {
+        final compact = c.maxWidth < 520;
+        final picker = SizedBox(
+          width: compact ? c.maxWidth : 176,
+          child: SchoolYearPicker(value: year, onChanged: onYearChanged),
+        );
+        if (compact) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                subtitle,
+                style: theme.textTheme.titleSmall?.copyWith(color: colors.onSurfaceVariant),
+              ),
+              const SizedBox(height: 8),
+              picker,
+            ],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleMedium?.copyWith(color: colors.onSurfaceVariant),
+              ),
+            ),
+            const SizedBox(width: 12),
+            picker,
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _TrendsIdentityBanner extends StatelessWidget {
+  final String title;
+  final String hierarchy;
+  final String subtitle;
+  final Widget? trailing;
+
+  const _TrendsIdentityBanner({
+    required this.title,
+    required this.hierarchy,
+    required this.subtitle,
+    this.trailing,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        const IconBadge(Icons.insights_outlined, size: 38),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (hierarchy.isNotEmpty)
+                Text(
+                  hierarchy.toUpperCase(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.primary,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.7,
+                  ),
+                ),
+              Text(title, style: theme.textTheme.titleLarge, maxLines: 2, overflow: TextOverflow.ellipsis),
+              Text(subtitle, style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
+            ],
+          ),
+        ),
+        if (trailing != null) ...[
+          const SizedBox(width: 12),
+          trailing!,
+        ],
+      ],
+    );
+  }
+}
+
+// ---- Tutor Trends View ----
+
+class _TutorTrendsView extends StatelessWidget {
+  final String year;
+  final _TutorTrendsData data;
+
+  const _TutorTrendsView({required this.year, required this.data});
+
+  @override
+  Widget build(BuildContext context) {
+    final school = data.school;
+    final hierarchy = school == null ? '' : schoolHierarchyPath(school);
+    final sessValues = data.sessions.series.isEmpty
+        ? const <num>[]
+        : data.sessions.series.first.values.whereType<num>().toList();
+    final totalSessions = sessValues.fold<int>(0, (a, b) => a + b.toInt());
+    final activeMonths = data.sessions.xLabels.length;
+    final attValues = data.attendance.series.isEmpty
+        ? const <num>[]
+        : data.attendance.series.first.values.whereType<num>().toList();
+    final latestAtt = attValues.isEmpty ? null : attValues.last.toDouble();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (school != null) ...[
+          _TrendsIdentityBanner(
+            title: school.schoolName,
+            hierarchy: hierarchy,
+            subtitle: 'Tutor ARAL sessions & attendance · School year $year',
+            trailing: StatusChip('$totalSessions sessions', tone: StatusTone.neutral, icon: Icons.event_repeat),
+          ),
+          const SizedBox(height: 12),
+        ],
+        BentoGrid(
+          desktopColumns: 3,
+          tabletColumns: 3,
+          phoneColumns: 1,
+          children: [
+            BentoKpiTile(
+              surface: BentoSurface.hero,
+              eyebrow: 'Total sessions held',
+              value: '$totalSessions',
+              subtitle: activeMonths == 0
+                  ? 'No sessions recorded yet'
+                  : 'Across $activeMonths ${activeMonths == 1 ? 'month' : 'months'} in $year',
+              icon: Icons.event_repeat_rounded,
+            ),
+            BentoKpiTile(
+              eyebrow: 'Active months',
+              value: '$activeMonths',
+              subtitle: activeMonths == 0
+                  ? 'Log a session to start tracking'
+                  : '${data.sessions.xLabels.first} – ${data.sessions.xLabels.last}',
+              icon: Icons.calendar_month_outlined,
+            ),
+            BentoKpiTile(
+              eyebrow: 'Latest attendance rate',
+              value: latestAtt == null ? '—' : '${latestAtt.toStringAsFixed(0)}%',
+              subtitle: latestAtt == null
+                  ? 'No counted attendance marks yet'
+                  : 'Present / (present + absent) in ${data.attendance.xLabels.last}',
+              icon: Icons.how_to_reg_outlined,
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        TutorActivityBentoCard(
+          sessions: data.sessions,
+          attendance: data.attendance,
+        ),
+        const SizedBox(height: 14),
+        BentoGrid(
+          desktopColumns: 2,
+          tabletColumns: 1,
+          phoneColumns: 1,
+          children: [
+            _TrendChartBentoCard(
+              eyebrow: 'ARAL SESSIONS · MONTHLY',
+              title: 'ARAL Sessions per Month',
+              icon: Icons.event_repeat_rounded,
+              safeChart: _SafeChart(chart: data.sessions),
+              emptyMessage: 'No ARAL sessions recorded for $year yet.',
+            ),
+            _TrendChartBentoCard(
+              eyebrow: 'ARAL ATTENDANCE · MONTHLY',
+              title: 'ARAL Attendance per Month',
+              icon: Icons.how_to_reg_outlined,
+              safeChart: _SafeChart(chart: data.attendance),
+              valuesArePercent100: true,
+              emptyMessage: 'No ARAL attendance marks recorded for $year yet.',
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+// ---- Coordinator / Admin Trends View ----
+
+class _AdminTrendsView extends StatelessWidget {
+  final String year;
+  final bool isSuperadmin;
+  final int? selectedSchoolId;
+  final ValueChanged<int?> onSchoolChanged;
+  final TrendCategoryTab selectedCategory;
+  final ValueChanged<TrendCategoryTab> onCategoryChanged;
+  final String selectedRound;
+  final ValueChanged<String> onRoundChanged;
+  final String? crlaVariant;
+  final ValueChanged<String?> onCrlaVariantChanged;
+  final _AdminTrendsData data;
+
+  const _AdminTrendsView({
+    required this.year,
+    required this.isSuperadmin,
+    required this.selectedSchoolId,
+    required this.onSchoolChanged,
+    required this.selectedCategory,
+    required this.onCategoryChanged,
+    required this.selectedRound,
+    required this.onRoundChanged,
+    required this.crlaVariant,
+    required this.onCrlaVariantChanged,
+    required this.data,
+  });
+
+  // Extracts KPI summaries from the loaded TrendCharts without extra VM calls.
+  ({String value, String subtitle}) _completionKpi() {
+    final c = data.completion.chart;
+    if (c.isEmpty || c.series.isEmpty) {
+      return (value: '—', subtitle: 'No scheduled rounds assessed yet');
+    }
+    final s = c.series.last; // School total or Region total
+    int? lastIdx;
+    for (var i = s.values.length - 1; i >= 0; i--) {
+      if (s.values[i] != null) {
+        lastIdx = i;
+        break;
+      }
+    }
+    if (lastIdx == null) return (value: '0%', subtitle: 'No assessments recorded yet');
+    final val = s.values[lastIdx]!.toDouble();
+    final roundName = c.xLabels[lastIdx];
+    final target = c.referenceLine;
+    final targetNote = target == null ? '' : ' · Done target ${target.round()}%';
+    return (
+      value: '${val == val.roundToDouble() ? val.round() : val.toStringAsFixed(1)}%',
+      subtitle: '$roundName completion$targetNote',
+    );
+  }
+
+  ({String value, String subtitle}) _readyKpi(TrendChart chart, String readySeriesPrefix, String label) {
+    if (chart.isEmpty || chart.xLabels.isEmpty) {
+      return (value: '—', subtitle: 'No $label results yet');
+    }
+    final idx = chart.xLabels.length - 1;
+    final roundName = chart.xLabels[idx];
+    final total = chart.series.fold<double>(
+      0,
+      (sum, s) => sum + ((idx < s.values.length ? s.values[idx] : null)?.toDouble() ?? 0),
+    );
+    final readySeries = chart.series
+        .where((s) => s.name.toLowerCase().contains(readySeriesPrefix.toLowerCase()))
+        .firstOrNull;
+    final count = (readySeries != null && idx < readySeries.values.length ? readySeries.values[idx] : null)
+            ?.round() ??
+        0;
+    final pct = total <= 0 ? 0 : (count * 100 / total).round();
+    return (
+      value: total <= 0 ? '0' : '$count ($pct%)',
+      subtitle: '$roundName · ${total.round()} assessed',
+    );
+  }
+
+  ({String value, String subtitle}) _aralSessionsKpi() {
+    final c = data.sessions.chart;
+    if (c.isEmpty || c.series.isEmpty) {
+      return (value: '0', subtitle: 'No ARAL sessions logged in $year');
+    }
+    final totalSeries = c.series.last;
+    final total = totalSeries.values.whereType<num>().fold<int>(0, (a, b) => a + b.toInt());
+    final attSeries = data.attendance.chart.series.lastOrNull;
+    final attVals = attSeries?.values.whereType<num>().toList() ?? const [];
+    final latestAtt = attVals.isEmpty ? null : attVals.last.round();
+    return (
+      value: '$total',
+      subtitle: latestAtt == null
+          ? 'Across ${c.xLabels.length} ${c.xLabels.length == 1 ? 'month' : 'months'}'
+          : '${c.xLabels.length} mo · Latest attendance $latestAtt%',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final school = data.activeSchool;
+    final hierarchy = school != null
+        ? schoolHierarchyPath(school)
+        : '${data.schools.length} ${data.schools.length == 1 ? 'school' : 'schools'} on this device';
+    final bannerTitle = school?.schoolName ?? 'Regional Trends Overview';
+    final bannerSubtitle = 'Reading assessments & ARAL effectiveness · School year $year';
+
+    final compKpi = _completionKpi();
+    final philReadyKpi = _readyKpi(data.bands.chart, 'grade level ready', 'Phil-IRI');
+    final crlaReadyKpi = _readyKpi(data.crlaProfiles.chart, 'reading at grade level', 'CRLA');
+    final sessKpi = _aralSessionsKpi();
+
+    final philCompletionCard = _TrendChartBentoCard(
+      eyebrow: 'PHIL-IRI · GRADES 4–10',
+      title: 'Phil-IRI Round Completion',
+      icon: Icons.task_alt_rounded,
+      safeChart: data.completion,
+      valuesArePercent100: true,
+      referenceLabel: 'Done target',
+      roundFilter: selectedRound,
+      emptyMessage: 'No scheduled Phil-IRI rounds or enrolled Grades 4–10 sections yet.',
+    );
+
+    final philBandsCard = _SafeSegmentedTrendBentoCard(
+      eyebrow: 'PHIL-IRI · GRADES 4–10',
+      title: 'Phil-IRI Form 2b Bands',
+      icon: Icons.stacked_bar_chart_rounded,
+      safeChart: data.bands,
+      roundFilter: selectedRound,
+      emptyMessage: 'No Phil-IRI Form 2b reading results recorded for $year yet.',
+      footer: data.bandValues == null ? null : ValuesNote(data.bandValues!),
+    );
+
+    final crlaProfilesCard = _SafeSegmentedTrendBentoCard(
+      eyebrow: 'CRLA · GRADES 1–3',
+      title: 'CRLA Reading Profiles',
+      icon: Icons.record_voice_over_outlined,
+      safeChart: data.crlaProfiles,
+      roundFilter: selectedRound,
+      emptyMessage: 'No CRLA reading profile results recorded for $year yet.',
+      headerAction: _CrlaVariantSelector(
+        selectedVariant: crlaVariant,
+        onChanged: onCrlaVariantChanged,
+      ),
+    );
+
+    final aralCrlaCard = _SafeSegmentedTrendBentoCard(
+      eyebrow: 'ARAL EFFECTIVENESS · CRLA',
+      title: 'ARAL Progress Since Start (CRLA)',
+      icon: Icons.trending_up_rounded,
+      safeChart: data.aralProgressCrla,
+      valuesArePercent: true,
+      progressColors: true,
+      roundFilter: selectedRound,
+      emptyMessage: 'No ARAL class learner has a CRLA result after their start yet.',
+    );
+
+    final aralPhilCard = _SafeSegmentedTrendBentoCard(
+      eyebrow: 'ARAL EFFECTIVENESS · PHIL-IRI',
+      title: 'ARAL Progress Since Start (Phil-IRI)',
+      icon: Icons.trending_up_rounded,
+      safeChart: data.aralProgressPhilIri,
+      valuesArePercent: true,
+      progressColors: true,
+      roundFilter: selectedRound,
+      emptyMessage: 'No ARAL class learner has a Phil-IRI result after their start yet.',
+    );
+
+    final aralExitsCard = _TrendChartBentoCard(
+      eyebrow: 'ARAL · DIVISION REPORT',
+      title: 'ARAL Exits (Grades 4–10)',
+      icon: Icons.logout_rounded,
+      safeChart: data.aralExits,
+      roundFilter: selectedRound,
+      emptyMessage: 'No Division ARAL report results recorded for $year yet.',
+    );
+
+    final aralSessionsCard = _TrendChartBentoCard(
+      eyebrow: 'ARAL ACTIVITY · MONTHLY',
+      title: 'ARAL Sessions per Month',
+      icon: Icons.event_repeat_rounded,
+      safeChart: data.sessions,
+      emptyMessage: 'No ARAL sessions recorded for $year yet.',
+    );
+
+    final aralAttendanceCard = _TrendChartBentoCard(
+      eyebrow: 'ARAL ATTENDANCE · MONTHLY',
+      title: 'ARAL Attendance per Month',
+      icon: Icons.how_to_reg_outlined,
+      safeChart: data.attendance,
+      valuesArePercent100: true,
+      emptyMessage: 'No ARAL attendance marks recorded for $year yet.',
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _TrendsIdentityBanner(
+          title: bannerTitle,
+          hierarchy: hierarchy,
+          subtitle: bannerSubtitle,
+          trailing: isSuperadmin && data.schools.isNotEmpty
+              ? SizedBox(
+                  width: 260,
+                  child: DropdownButtonFormField<int?>(
+                    key: ValueKey<int?>(selectedSchoolId),
+                    initialValue: selectedSchoolId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Scope',
+                      prefixIcon: Icon(Icons.public_rounded, size: 18),
+                    ),
+                    items: [
+                      const DropdownMenuItem<int?>(
+                        value: null,
+                        child: Text('All schools (Region)', overflow: TextOverflow.ellipsis),
+                      ),
+                      for (final s in data.schools)
+                        DropdownMenuItem<int?>(
+                          value: s.id,
+                          child: Text(s.schoolName, overflow: TextOverflow.ellipsis),
+                        ),
+                    ],
+                    onChanged: onSchoolChanged,
+                  ),
+                )
+              : null,
+        ),
+        const SizedBox(height: 12),
+
+        // 4 Equal-Height KPI Cards
+        BentoGrid(
+          desktopColumns: 4,
+          tabletColumns: 2,
+          phoneColumns: 1,
+          children: [
+            BentoKpiTile(
+              surface: BentoSurface.hero,
+              eyebrow: 'Phil-IRI completion',
+              value: compKpi.value,
+              subtitle: compKpi.subtitle,
+              icon: Icons.task_alt_rounded,
+            ),
+            BentoKpiTile(
+              eyebrow: 'Phil-IRI grade ready',
+              value: philReadyKpi.value,
+              subtitle: philReadyKpi.subtitle,
+              icon: Icons.menu_book_outlined,
+            ),
+            BentoKpiTile(
+              eyebrow: 'CRLA grade ready',
+              value: crlaReadyKpi.value,
+              subtitle: crlaReadyKpi.subtitle,
+              icon: Icons.record_voice_over_outlined,
+            ),
+            BentoKpiTile(
+              eyebrow: 'ARAL sessions held',
+              value: sessKpi.value,
+              subtitle: sessKpi.subtitle,
+              icon: Icons.event_repeat_rounded,
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+
+        // Category Tabs + Round Filter Bar
+        _TrendsFilterToolbar(
+          selectedCategory: selectedCategory,
+          onCategoryChanged: onCategoryChanged,
+          selectedRound: selectedRound,
+          onRoundChanged: onRoundChanged,
+        ),
+        const SizedBox(height: 14),
+
+        // Category Content
+        switch (selectedCategory) {
+          TrendCategoryTab.all => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              BentoGrid(
+                desktopColumns: 2,
+                tabletColumns: 1,
+                phoneColumns: 1,
+                children: [philCompletionCard, philBandsCard],
+              ),
+              const SizedBox(height: 12),
+              BentoGrid(
+                desktopColumns: 2,
+                tabletColumns: 1,
+                phoneColumns: 1,
+                children: [crlaProfilesCard, aralExitsCard],
+              ),
+              const SizedBox(height: 12),
+              BentoGrid(
+                desktopColumns: 2,
+                tabletColumns: 1,
+                phoneColumns: 1,
+                children: [aralCrlaCard, aralPhilCard],
+              ),
+              const SizedBox(height: 12),
+              BentoGrid(
+                desktopColumns: 2,
+                tabletColumns: 1,
+                phoneColumns: 1,
+                children: [aralSessionsCard, aralAttendanceCard],
+              ),
+            ],
+          ),
+          TrendCategoryTab.philIri => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              BentoGrid(
+                desktopColumns: 2,
+                tabletColumns: 1,
+                phoneColumns: 1,
+                children: [philCompletionCard, philBandsCard],
+              ),
+              const SizedBox(height: 12),
+              aralPhilCard,
+            ],
+          ),
+          TrendCategoryTab.crla => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              crlaProfilesCard,
+              const SizedBox(height: 12),
+              aralCrlaCard,
+            ],
+          ),
+          TrendCategoryTab.aral => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              BentoGrid(
+                desktopColumns: 2,
+                tabletColumns: 1,
+                phoneColumns: 1,
+                children: [aralCrlaCard, aralPhilCard],
+              ),
+              const SizedBox(height: 12),
+              aralExitsCard,
+              const SizedBox(height: 12),
+              BentoGrid(
+                desktopColumns: 2,
+                tabletColumns: 1,
+                phoneColumns: 1,
+                children: [aralSessionsCard, aralAttendanceCard],
+              ),
+            ],
+          ),
+        },
+      ],
+    );
+  }
+}
+
+// ---- Filter Toolbar & Cards ----
+
+class _TrendsFilterToolbar extends StatelessWidget {
+  final TrendCategoryTab selectedCategory;
+  final ValueChanged<TrendCategoryTab> onCategoryChanged;
+  final String selectedRound;
+  final ValueChanged<String> onRoundChanged;
+
+  const _TrendsFilterToolbar({
+    required this.selectedCategory,
+    required this.onCategoryChanged,
+    required this.selectedRound,
+    required this.onRoundChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(BasaRadius.large),
+        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.75)),
+      ),
+      child: Wrap(
+        spacing: 16,
+        runSpacing: 10,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final cat in TrendCategoryTab.values)
+                _TrendCategoryChip(
+                  key: ValueKey<TrendCategoryTab>(cat),
+                  category: cat,
+                  selected: cat == selectedCategory,
+                  onTap: () => onCategoryChanged(cat),
+                ),
+            ],
+          ),
+          Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: Text(
+                  'Round:',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              for (final r in kTrendsRoundFilters)
+                ChoiceChip(
+                  key: ValueKey<String>('round-$r'),
+                  label: Text(r),
+                  selected: selectedRound == r,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) => onRoundChanged(r),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TrendCategoryChip extends StatelessWidget {
+  final TrendCategoryTab category;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _TrendCategoryChip({
+    super.key,
+    required this.category,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final bg = selected ? colors.primary : colors.surfaceContainerLow;
+    final fg = selected ? colors.onPrimary : colors.onSurface;
+    return Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(BasaRadius.medium),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(BasaRadius.medium),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(category.icon, size: 16, color: fg),
+              const SizedBox(width: 6),
+              Text(
+                category.label,
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: fg,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CrlaVariantSelector extends StatelessWidget {
+  final String? selectedVariant;
+  final ValueChanged<String?> onChanged;
+
+  const _CrlaVariantSelector({
+    required this.selectedVariant,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 4,
+      runSpacing: 4,
+      children: [
+        for (final (code, label) in _crlaVariantOptions)
+          ChoiceChip(
+            label: Text(label),
+            selected: selectedVariant == code,
+            visualDensity: VisualDensity.compact,
+            onSelected: (_) => onChanged(code),
+          ),
+      ],
+    );
+  }
+}
+
+class _SafeSegmentedTrendBentoCard extends StatelessWidget {
+  final String eyebrow;
+  final String title;
+  final IconData icon;
+  final _SafeChart safeChart;
+  final bool valuesArePercent;
+  final bool progressColors;
+  final String? roundFilter;
+  final String emptyMessage;
+  final Widget? headerAction;
+  final Widget? footer;
+
+  const _SafeSegmentedTrendBentoCard({
+    required this.eyebrow,
+    required this.title,
+    required this.icon,
+    required this.safeChart,
+    this.valuesArePercent = false,
+    this.progressColors = false,
+    this.roundFilter,
+    required this.emptyMessage,
+    this.headerAction,
+    this.footer,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    if (safeChart.error != null) {
+      return BentoCard(
+        eyebrow: eyebrow,
+        title: title,
+        icon: icon,
+        child: Text(safeChart.error!, style: TextStyle(color: colors.error)),
+      );
+    }
+    return SegmentedTrendCard(
+      eyebrow: eyebrow,
+      title: title,
+      icon: icon,
+      chart: safeChart.chart,
+      valuesArePercent: valuesArePercent,
+      progressColors: progressColors,
+      roundFilter: roundFilter,
+      emptyMessage: emptyMessage,
+      footer: (headerAction == null && footer == null)
+          ? null
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ?headerAction,
+                if (headerAction != null && footer != null) const SizedBox(height: 10),
+                ?footer,
+              ],
+            ),
+    );
+  }
+}
+
+class _TrendChartBentoCard extends StatelessWidget {
+  final String eyebrow;
+  final String title;
+  final IconData icon;
+  final _SafeChart safeChart;
+  final bool valuesArePercent100;
+  final String? referenceLabel;
+  final String? roundFilter;
+  final String emptyMessage;
+
+  const _TrendChartBentoCard({
+    required this.eyebrow,
+    required this.title,
+    required this.icon,
+    required this.safeChart,
+    this.valuesArePercent100 = false,
+    this.referenceLabel,
+    this.roundFilter,
+    required this.emptyMessage,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final chart = safeChart.chart;
+
+    if (safeChart.error != null) {
+      return BentoCard(
+        eyebrow: eyebrow,
+        title: title,
+        icon: icon,
+        child: Text(safeChart.error!, style: TextStyle(color: colors.error)),
+      );
+    }
+
+    if (chart.isEmpty) {
+      return BentoCard(
+        eyebrow: eyebrow,
+        title: title,
+        icon: icon,
+        child: Text(emptyMessage, style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant)),
+      );
+    }
+
+    return BentoCard(
+      eyebrow: eyebrow,
+      title: title,
+      icon: icon,
+      trailing: chart.xLabels.length > 1
+          ? StatusChip('${chart.xLabels.length} pts', tone: StatusTone.neutral)
+          : null,
+      child: TrendChartView(
+        chart: chart,
+        valuesArePercent100: valuesArePercent100,
+        referenceLabel: referenceLabel,
+        roundFilter: roundFilter,
+        showHeader: false,
       ),
     );
   }

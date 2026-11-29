@@ -94,6 +94,38 @@ void main() {
     await tester.binding.setSurfaceSize(null);
   });
 
+  testWidgets('home tab has no redundant Open Dashboard button and keeps row card heights equal', (tester) async {
+    late AppViewModels vms;
+    await tester.runAsync(() async => vms = await signedIn(1));
+    await tester.binding.setSurfaceSize(const Size(1280, 1000));
+    await tester.pumpWidget(BasaScope(
+      vms: vms,
+      child: MaterialApp(
+        theme: basaThemeData(Brightness.light),
+        home: HomeScreen(title: 'BASA', sections: basaHomeSections(), onSignedOut: () {}),
+      ),
+    ));
+    await _settle(tester);
+
+    expect(find.text('Open Dashboard'), findsNothing);
+    expect(find.text('Dashboard'), findsOneWidget);
+    expect(find.text('Reminders'), findsOneWidget);
+    expect(find.text('Round calendar'), findsOneWidget);
+
+    Finder cardFor(String title) => find.ancestor(
+      of: find.text(title),
+      matching: find.byType(AnimatedContainer),
+    );
+    final dashBox = tester.getRect(cardFor('Dashboard').first);
+    final remBox = tester.getRect(cardFor('Reminders').first);
+    final calBox = tester.getRect(cardFor('Round calendar').first);
+    expect(dashBox.top, equals(remBox.top));
+    expect(remBox.top, equals(calBox.top));
+    expect(dashBox.height, equals(remBox.height));
+    expect(remBox.height, equals(calBox.height));
+    await tester.binding.setSurfaceSize(null);
+  });
+
   test('the transfers card (row 64) is the superadmin-only one in the admin build', () {
     final entries = adminHomeSections().expand((s) => s.groups).expand((g) => g.entries);
     expect(entries.where((e) => e.superadminOnly).map((e) => e.checklistRow).toList(), [64]);

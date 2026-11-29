@@ -53,10 +53,20 @@ void main() {
           VersionRefusalKind.updateServer);
       expect(versionRefusalKind("Sign-in refused: couldn't check the database version (e). Try again."),
           VersionRefusalKind.checkFailed);
+      expect(versionRefusalKind('Sign-in refused: the basa_migrations table is empty or not readable.\nCheck policy'),
+          VersionRefusalKind.checkFailed);
     });
 
     test('other refusals are not version refusals', () {
       expect(versionRefusalKind('Sign-in failed: account is inactive'), isNull);
+      expect(
+        versionRefusalKind(
+          'Sign-in refused: this device holds work of demo.super@nightcity.test that is not on the server yet:\n'
+          '  1 CRLA assessment(s) in section 650\n'
+          'demo.super@nightcity.test must sign in on this device and upload it first.',
+        ),
+        isNull,
+      );
       expect(versionRefusalKind('cloud.url not set.'), isNull);
     });
   });

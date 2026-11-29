@@ -66,7 +66,7 @@ The debug console (`lib/ui/debug/`) is a developer tool, not an app screen: leav
 | 47 | SRP (Summer Remediation Program) | screen | both (own classes) / admin (build, edit) | [reports.md](screens/reports.md#srp-summer-remediation-program) | Andre | pushed |
 | 48 | Report settings (done threshold, auto-approve, offline days) | screen | admin | [reports.md](screens/reports.md#report-settings-done-threshold-auto-approve-offline-days) | Andre | pushed |
 | 49 | Reports & files (hub) | screen | admin | [reports.md](screens/reports.md#reports--files-hub) | Andre | pushed |
-| 50 | Dashboard home | screen | both | [dashboard.md](screens/dashboard.md#dashboard-home) | Andre | pushed |
+| 50 | Dashboard home | screen | both | [dashboard.md](screens/dashboard.md#dashboard-home) | Andre | in progress |
 | 51 | Round calendar | screen | both (view) / admin (set) | [dashboard.md](screens/dashboard.md#round-calendar) | Andre | pushed |
 | 52 | Reminders | screen | tutor reminders both; coordinator reminders admin | [dashboard.md](screens/dashboard.md#reminders) | Andre | pushed |
 | 53 | Trends | screen | tutor activity both; the others admin | [dashboard.md](screens/dashboard.md#trends) | Andre | pushed |

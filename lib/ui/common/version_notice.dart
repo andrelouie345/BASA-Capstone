@@ -17,7 +17,10 @@ VersionRefusalKind? versionRefusalKind(String message) {
   if (!first.startsWith('Sign-in refused:')) return null;
   if (first.contains('app is too old')) return VersionRefusalKind.updateApp;
   if (first.contains('database is older')) return VersionRefusalKind.updateServer;
-  return VersionRefusalKind.checkFailed;
+  if (first.contains('basa_migrations') || first.contains('database version')) {
+    return VersionRefusalKind.checkFailed;
+  }
+  return null;
 }
 
 /// The refusal, with a title that says who must act. Its lines (file names

@@ -9,9 +9,9 @@ import 'basa_colors.dart';
 
 /// Corner radii, shared by the theme and the screens that draw their own boxes.
 abstract final class BasaRadius {
-  static const double small = 10;
-  static const double medium = 14;
-  static const double large = 20;
+  static const double small = 8;
+  static const double medium = 12;
+  static const double large = 16;
 }
 
 /// The whole theme for [b] with the user's [changes] (name → ARGB).

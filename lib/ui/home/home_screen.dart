@@ -169,7 +169,10 @@ class _SectionPage extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (isHome) ...[const _WelcomeCard(), const SizedBox(height: 24)],
+                      if (isHome) ...[
+                        const _WelcomeCard(),
+                        const SizedBox(height: 20),
+                      ],
                       for (final g in section.groups)
                         if (visible(g.entries) case final entries when entries.isNotEmpty) ...[
                           _GroupTitle(g.title),
@@ -207,7 +210,7 @@ class _GroupTitle extends StatelessWidget {
   }
 }
 
-/// Cards in as many columns as fit (about 320 px each).
+/// Cards in equal-height rows across the full grid width (1 to 3 columns).
 class _EntryGrid extends StatelessWidget {
   final List<HomeEntry> entries;
   final ValueChanged<HomeEntry> onOpen;
@@ -218,22 +221,38 @@ class _EntryGrid extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         const gap = 12.0;
-        final columns = (constraints.maxWidth / 320).floor().clamp(1, 4);
-        final cardWidth = (constraints.maxWidth - gap * (columns - 1)) / columns;
-        return Wrap(
-          spacing: gap,
-          runSpacing: gap,
-          children: [
-            for (final e in entries)
-              SizedBox(width: cardWidth, child: _EntryCard(entry: e, onTap: () => onOpen(e))),
-          ],
+        final columns = (constraints.maxWidth / 320).floor().clamp(1, 3);
+        final rows = <Widget>[];
+        for (var i = 0; i < entries.length; i += columns) {
+          if (i > 0) rows.add(const SizedBox(height: gap));
+          rows.add(
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var col = 0; col < columns; col++) ...[
+                    if (col > 0) const SizedBox(width: gap),
+                    Expanded(
+                      child: i + col < entries.length
+                          ? _EntryCard(entry: entries[i + col], onTap: () => onOpen(entries[i + col]))
+                          : const SizedBox.shrink(),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: rows,
         );
       },
     );
   }
 }
 
-/// A screen card; it lifts and its border takes the primary colour under the pointer.
+/// A crisp flat bento screen card; its 1px border highlights in primary on hover.
 class _EntryCard extends StatefulWidget {
   final HomeEntry entry;
   final VoidCallback onTap;
@@ -252,61 +271,61 @@ class _EntryCardState extends State<_EntryCard> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final built = entry.builder != null;
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 160),
-      curve: Curves.easeOut,
-      transform: Matrix4.translationValues(0, _hover ? -2 : 0, 0),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(BasaRadius.large),
-        boxShadow: [
-          if (_hover)
-            BoxShadow(color: colors.shadow.withValues(alpha: 0.10), blurRadius: 18, offset: const Offset(0, 6)),
-        ],
-      ),
-      child: Card(
-        clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 88),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        curve: Curves.easeOut,
+        decoration: BoxDecoration(
+          color: _hover ? colors.surfaceContainerLow : colors.surfaceContainerLowest,
           borderRadius: BorderRadius.circular(BasaRadius.large),
-          side: BorderSide(color: _hover ? colors.primary.withValues(alpha: 0.5) : colors.outlineVariant.withValues(alpha: 0.7)),
+          border: Border.all(
+            color: _hover ? colors.primary.withValues(alpha: 0.7) : colors.outlineVariant.withValues(alpha: 0.8),
+          ),
         ),
-        child: InkWell(
-          onTap: widget.onTap,
-          onHover: (h) => setState(() => _hover = h),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                IconBadge(
-                  entry.icon,
-                  size: 46,
-                  background: built ? colors.primaryContainer : colors.surfaceContainerHighest,
-                  foreground: built ? colors.onPrimaryContainer : colors.onSurfaceVariant,
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(entry.title, style: theme.textTheme.titleSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      const SizedBox(height: 2),
-                      Text(
-                        entry.description,
-                        style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
+        clipBehavior: Clip.antiAlias,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: widget.onTap,
+            onHover: (h) => setState(() => _hover = h),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  IconBadge(
+                    entry.icon,
+                    size: 44,
+                    background: built ? colors.primaryContainer : colors.surfaceContainerHighest,
+                    foreground: built ? colors.onPrimaryContainer : colors.onSurfaceVariant,
                   ),
-                ),
-                const SizedBox(width: 8),
-                built
-                    ? AnimatedSlide(
-                        offset: Offset(_hover ? 0.15 : 0, 0),
-                        duration: const Duration(milliseconds: 160),
-                        child: Icon(Icons.arrow_forward_rounded, size: 20, color: _hover ? colors.primary : colors.onSurfaceVariant),
-                      )
-                    : Text('Soon', style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant)),
-              ],
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(entry.title, style: theme.textTheme.titleSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        const SizedBox(height: 2),
+                        Text(
+                          entry.description,
+                          style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  built
+                      ? AnimatedSlide(
+                          offset: Offset(_hover ? 0.15 : 0, 0),
+                          duration: const Duration(milliseconds: 140),
+                          child: Icon(Icons.arrow_forward_rounded, size: 18, color: _hover ? colors.primary : colors.onSurfaceVariant),
+                        )
+                      : Text('Soon', style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant)),
+                ],
+              ),
             ),
           ),
         ),
@@ -315,7 +334,8 @@ class _EntryCardState extends State<_EntryCard> {
   }
 }
 
-/// "Good morning" and who is signed in, with a note when working offline.
+/// Crisp, flat bento hero header on the Home tab: date, greeting, signed-in
+/// identity, and offline pill aligned to a single left/right edge.
 class _WelcomeCard extends StatelessWidget {
   const _WelcomeCard();
 
@@ -328,63 +348,54 @@ class _WelcomeCard extends StatelessWidget {
     return Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(BasaRadius.large + 4),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [colors.primaryContainer, Color.lerp(colors.primaryContainer, colors.secondaryContainer, 0.55)!],
-        ),
+        color: colors.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(BasaRadius.large),
+        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.85)),
       ),
-      child: Stack(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Two soft rings in the corner: decoration only.
-          Positioned(right: -40, top: -50, child: _Ring(size: 180, color: colors.onPrimaryContainer)),
-          Positioned(right: 70, bottom: -70, child: _Ring(size: 120, color: colors.onPrimaryContainer)),
+          Container(height: 4, color: colors.primary),
           Padding(
-            padding: const EdgeInsets.fromLTRB(8, 20, 8, 10),
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        _longDate(now).toUpperCase(),
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: colors.onPrimaryContainer.withValues(alpha: 0.75),
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 1.1,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        greetingFor(now),
-                        style: theme.textTheme.headlineMedium?.copyWith(color: colors.onPrimaryContainer),
-                      ),
-                    ],
+                Text(
+                  _longDate(now).toUpperCase(),
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.primary,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.0,
                   ),
                 ),
                 const SizedBox(height: 4),
-                const SignedInUserTile(),
+                Text(
+                  greetingFor(now),
+                  style: theme.textTheme.headlineMedium?.copyWith(color: colors.onSurface),
+                ),
+                const SizedBox(height: 6),
+                const ListTileTheme(
+                  data: ListTileThemeData(contentPadding: EdgeInsets.zero),
+                  child: SignedInUserTile(),
+                ),
                 if (auth.isOffline)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    padding: const EdgeInsets.only(top: 6),
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                       decoration: BoxDecoration(
-                        color: colors.surface.withValues(alpha: 0.55),
+                        color: colors.secondaryContainer,
                         borderRadius: BorderRadius.circular(BasaRadius.small),
                       ),
                       child: Row(
                         children: [
-                          Icon(Icons.cloud_off, size: 18, color: colors.onPrimaryContainer),
+                          Icon(Icons.cloud_off, size: 17, color: colors.onSecondaryContainer),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
                               'Signed in offline: your work is saved on this device until you send it.',
-                              style: theme.textTheme.bodySmall?.copyWith(color: colors.onPrimaryContainer),
+                              style: theme.textTheme.bodySmall?.copyWith(color: colors.onSecondaryContainer),
                             ),
                           ),
                         ],
@@ -398,22 +409,6 @@ class _WelcomeCard extends StatelessWidget {
       ),
     );
   }
-}
-
-class _Ring extends StatelessWidget {
-  final double size;
-  final Color color;
-  const _Ring({required this.size, required this.color});
-
-  @override
-  Widget build(BuildContext context) => Container(
-    width: size,
-    height: size,
-    decoration: BoxDecoration(
-      shape: BoxShape.circle,
-      border: Border.all(color: color.withValues(alpha: 0.08), width: 22),
-    ),
-  );
 }
 
 const _weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];

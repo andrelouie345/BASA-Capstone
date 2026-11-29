@@ -29,7 +29,17 @@ class LoadView<T> extends StatefulWidget {
   /// Names the screen in the log line of an unexpected error.
   final String where;
 
-  const LoadView({super.key, required this.load, required this.builder, this.reloadKey, this.where = 'LoadView'});
+  /// Optional plain-language status shown beneath the loading spinner.
+  final String? loadingLabel;
+
+  const LoadView({
+    super.key,
+    required this.load,
+    required this.builder,
+    this.reloadKey,
+    this.where = 'LoadView',
+    this.loadingLabel,
+  });
 
   @override
   State<LoadView<T>> createState() => _LoadViewState<T>();
@@ -85,7 +95,7 @@ class _LoadViewState<T> extends State<LoadView<T>> {
   Widget build(BuildContext context) {
     final Widget child;
     if (_loading) {
-      child = const LoadingNote(key: ValueKey('loading'));
+      child = LoadingNote(key: const ValueKey('loading'), label: widget.loadingLabel);
     } else if (_error != null) {
       child = ErrorMessage(key: const ValueKey('error'), message: _error!, onRetry: _load, fill: true);
     } else {
@@ -771,15 +781,32 @@ class LetterBadge extends StatelessWidget {
 
 /// The spinner a loading body shows.
 class LoadingNote extends StatelessWidget {
-  const LoadingNote({super.key});
+  final String? label;
+  const LoadingNote({super.key, this.label});
 
   @override
-  Widget build(BuildContext context) => const Center(
-    child: Padding(
-      padding: EdgeInsets.all(32),
-      child: SizedBox(width: 32, height: 32, child: CircularProgressIndicator(strokeWidth: 3)),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(width: 32, height: 32, child: CircularProgressIndicator(strokeWidth: 3)),
+            if (label != null) ...[
+              const SizedBox(height: 14),
+              Text(
+                label!,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 /// Centered text for an empty list.
@@ -901,4 +928,628 @@ Future<String?> pickDate(BuildContext context, {String? initial}) async {
     lastDate: DateTime(now.year + 2),
   );
   return d == null ? null : isoDate(d);
+}
+
+// ---- Electric Calm Date Range Dialog ----
+
+/// Outcome of [showBasaDateRangeDialog]: either a chosen [range] (`action == 'save'`)
+/// or a custom secondary action key (such as `'skip'` or `'clear'`).
+class BasaDateRangeResult {
+  final String action;
+  final DateTimeRange? range;
+
+  const BasaDateRangeResult.save(DateTimeRange this.range) : action = 'save';
+  const BasaDateRangeResult.custom(this.action) : range = null;
+}
+
+/// Secondary action button shown on the bottom-left of [showBasaDateRangeDialog].
+class BasaDateDialogAction {
+  final String key;
+  final String label;
+  final IconData icon;
+  final bool destructive;
+
+  const BasaDateDialogAction({
+    required this.key,
+    required this.label,
+    required this.icon,
+    this.destructive = false,
+  });
+}
+
+const List<String> _shortMonths = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+const List<String> _fullMonths = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+/// Formats a `YYYY-MM-DD` date string as `Nov 2, 2026`.
+String formatHumanDate(String iso) {
+  final d = DateTime.tryParse(iso);
+  if (d == null) return iso;
+  return '${_shortMonths[d.month - 1]} ${d.day}, ${d.year}';
+}
+
+/// Formats two `YYYY-MM-DD` strings as `Nov 2 – Dec 11, 2026` (or `Jul 6, 2026 – Mar 15, 2027`).
+String formatHumanDateRange(String? opensOn, String? closesOn) {
+  if (opensOn == null || closesOn == null) return 'Not scheduled';
+  final a = DateTime.tryParse(opensOn);
+  final b = DateTime.tryParse(closesOn);
+  if (a == null || b == null) return '$opensOn to $closesOn';
+  if (a.year == b.year) {
+    if (a.month == b.month) {
+      return '${_shortMonths[a.month - 1]} ${a.day}–${b.day}, ${a.year}';
+    }
+    return '${_shortMonths[a.month - 1]} ${a.day} – ${_shortMonths[b.month - 1]} ${b.day}, ${a.year}';
+  }
+  return '${_shortMonths[a.month - 1]} ${a.day}, ${a.year} – ${_shortMonths[b.month - 1]} ${b.day}, ${b.year}';
+}
+
+/// Shows a centered, modern "Electric Calm" Date Range Dialog with a 2-month
+/// side-by-side grid on desktop (1-month on phone), start/end summary boxes,
+/// quick duration presets (`+2 weeks`, `+4 weeks`, `+6 weeks`, `+8 weeks`),
+/// and optional secondary actions (e.g., `Skip round`, `Use region default`).
+Future<BasaDateRangeResult?> showBasaDateRangeDialog(
+  BuildContext context, {
+  required String title,
+  String? subtitle,
+  DateTimeRange? initialDateRange,
+  DateTime? firstDate,
+  DateTime? lastDate,
+  String saveLabel = 'Save dates',
+  List<BasaDateDialogAction> extraActions = const [],
+}) {
+  final now = DateTime.now();
+  return showDialog<BasaDateRangeResult>(
+    context: context,
+    builder: (context) => _BasaDateRangeDialog(
+      title: title,
+      subtitle: subtitle,
+      initialDateRange: initialDateRange,
+      firstDate: firstDate ?? DateTime(now.year - 3, 1, 1),
+      lastDate: lastDate ?? DateTime(now.year + 3, 12, 31),
+      saveLabel: saveLabel,
+      extraActions: extraActions,
+    ),
+  );
+}
+
+class _BasaDateRangeDialog extends StatefulWidget {
+  final String title;
+  final String? subtitle;
+  final DateTimeRange? initialDateRange;
+  final DateTime firstDate;
+  final DateTime lastDate;
+  final String saveLabel;
+  final List<BasaDateDialogAction> extraActions;
+
+  const _BasaDateRangeDialog({
+    required this.title,
+    this.subtitle,
+    this.initialDateRange,
+    required this.firstDate,
+    required this.lastDate,
+    required this.saveLabel,
+    required this.extraActions,
+  });
+
+  @override
+  State<_BasaDateRangeDialog> createState() => _BasaDateRangeDialogState();
+}
+
+class _BasaDateRangeDialogState extends State<_BasaDateRangeDialog> {
+  DateTime? _start;
+  DateTime? _end;
+  late DateTime _visibleMonth;
+
+  static DateTime _dayOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+
+  @override
+  void initState() {
+    super.initState();
+    final init = widget.initialDateRange;
+    if (init != null) {
+      _start = _dayOnly(init.start);
+      _end = _dayOnly(init.end);
+      _visibleMonth = DateTime(_start!.year, _start!.month);
+    } else {
+      final now = DateTime.now();
+      _start = _dayOnly(now);
+      _end = _dayOnly(now.add(const Duration(days: 39)));
+      _visibleMonth = DateTime(now.year, now.month);
+    }
+  }
+
+  void _onDayTapped(DateTime day) {
+    final d = _dayOnly(day);
+    setState(() {
+      if (_start == null || (_start != null && _end != null)) {
+        _start = d;
+        _end = null;
+      } else if (d.isBefore(_start!)) {
+        _end = _start;
+        _start = d;
+      } else {
+        _end = d;
+      }
+    });
+  }
+
+  void _applyPresetWeeks(int weeks) {
+    final base = _start ?? _dayOnly(DateTime.now());
+    setState(() {
+      _start = base;
+      _end = _dayOnly(base.add(Duration(days: weeks * 7 - 1)));
+    });
+  }
+
+  void _shiftMonth(int delta) {
+    setState(() {
+      _visibleMonth = DateTime(_visibleMonth.year, _visibleMonth.month + delta);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final screenW = MediaQuery.sizeOf(context).width;
+    final twoMonths = screenW >= 680;
+    final secondMonth = DateTime(_visibleMonth.year, _visibleMonth.month + 1);
+    final canSave = _start != null && _end != null && !_end!.isBefore(_start!);
+    final durationDays = canSave ? _end!.difference(_start!).inDays + 1 : null;
+    final durationWeeks = durationDays == null ? null : (durationDays / 7).round();
+
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      backgroundColor: colors.surfaceContainerLowest,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: twoMonths ? 690 : 400),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(22, 18, 22, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Header
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: colors.primaryContainer,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(Icons.date_range_rounded, size: 20, color: colors.onPrimaryContainer),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          widget.title,
+                          style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+                        ),
+                        if (widget.subtitle != null) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            widget.subtitle!,
+                            style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Close',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close_rounded, size: 20),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+
+              // Summary Boxes (Opens On / Closes On / Duration)
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: colors.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.7)),
+                ),
+                child: Wrap(
+                  spacing: 16,
+                  runSpacing: 10,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    _DateSummaryField(
+                      label: 'OPENS ON',
+                      value: _start == null ? 'Pick start date' : formatHumanDate(isoDate(_start!)),
+                      active: _start != null,
+                      icon: Icons.play_circle_outline_rounded,
+                    ),
+                    Icon(Icons.arrow_forward_rounded, size: 16, color: colors.onSurfaceVariant),
+                    _DateSummaryField(
+                      label: 'CLOSES ON',
+                      value: _end == null ? 'Pick end date' : formatHumanDate(isoDate(_end!)),
+                      active: _end != null,
+                      icon: Icons.flag_outlined,
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: canSave ? colors.primary.withValues(alpha: 0.12) : colors.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        durationDays == null
+                            ? 'Select end date'
+                            : '$durationDays ${durationDays == 1 ? 'day' : 'days'}'
+                                  '${durationWeeks != null && durationWeeks > 0 ? ' (~$durationWeeks wks)' : ''}',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: canSave ? colors.primary : colors.onSurfaceVariant,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+
+              // Quick Duration Presets
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    'Quick window:',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  for (final w in const [2, 4, 6, 8])
+                    ActionChip(
+                      label: Text('+$w weeks'),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => _applyPresetWeeks(w),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+
+              // Month navigation bar
+              Row(
+                children: [
+                  IconButton.outlined(
+                    tooltip: 'Previous month',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => _shiftMonth(-1),
+                    icon: const Icon(Icons.chevron_left_rounded, size: 18),
+                  ),
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${_fullMonths[_visibleMonth.month - 1]} ${_visibleMonth.year}',
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        if (twoMonths)
+                          Expanded(
+                            child: Text(
+                              '${_fullMonths[secondMonth.month - 1]} ${secondMonth.year}',
+                              textAlign: TextAlign.center,
+                              style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  IconButton.outlined(
+                    tooltip: 'Next month',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => _shiftMonth(1),
+                    icon: const Icon(Icons.chevron_right_rounded, size: 18),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+
+              // Calendar Grid(s)
+              if (twoMonths)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: _MonthRangeGrid(
+                        month: _visibleMonth,
+                        start: _start,
+                        end: _end,
+                        firstDate: widget.firstDate,
+                        lastDate: widget.lastDate,
+                        onDayTapped: _onDayTapped,
+                      ),
+                    ),
+                    const SizedBox(width: 18),
+                    Expanded(
+                      child: _MonthRangeGrid(
+                        month: secondMonth,
+                        start: _start,
+                        end: _end,
+                        firstDate: widget.firstDate,
+                        lastDate: widget.lastDate,
+                        onDayTapped: _onDayTapped,
+                      ),
+                    ),
+                  ],
+                )
+              else
+                _MonthRangeGrid(
+                  month: _visibleMonth,
+                  start: _start,
+                  end: _end,
+                  firstDate: widget.firstDate,
+                  lastDate: widget.lastDate,
+                  onDayTapped: _onDayTapped,
+                ),
+
+              const SizedBox(height: 16),
+              Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.65)),
+              const SizedBox(height: 14),
+
+              // Footer actions
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final act in widget.extraActions)
+                        OutlinedButton.icon(
+                          onPressed: () => Navigator.of(context).pop(BasaDateRangeResult.custom(act.key)),
+                          icon: Icon(act.icon, size: 16),
+                          label: Text(act.label),
+                          style: act.destructive
+                              ? OutlinedButton.styleFrom(
+                                  foregroundColor: colors.error,
+                                  side: BorderSide(color: colors.error.withValues(alpha: 0.5)),
+                                  visualDensity: VisualDensity.compact,
+                                )
+                              : OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+                        ),
+                    ],
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      TextButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        child: const Text('Cancel'),
+                      ),
+                      FilledButton.icon(
+                        onPressed: canSave
+                            ? () => Navigator.of(context).pop(
+                                  BasaDateRangeResult.save(DateTimeRange(start: _start!, end: _end!)),
+                                )
+                            : null,
+                        icon: const Icon(Icons.check_rounded, size: 18),
+                        label: Text(widget.saveLabel),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DateSummaryField extends StatelessWidget {
+  final String label;
+  final String value;
+  final bool active;
+  final IconData icon;
+
+  const _DateSummaryField({
+    required this.label,
+    required this.value,
+    required this.active,
+    required this.icon,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 18, color: active ? colors.primary : colors.onSurfaceVariant),
+        const SizedBox(width: 8),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: colors.onSurfaceVariant,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.6,
+              ),
+            ),
+            Text(
+              value,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: active ? colors.onSurface : colors.onSurfaceVariant,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _MonthRangeGrid extends StatelessWidget {
+  final DateTime month;
+  final DateTime? start;
+  final DateTime? end;
+  final DateTime firstDate;
+  final DateTime lastDate;
+  final ValueChanged<DateTime> onDayTapped;
+
+  const _MonthRangeGrid({
+    required this.month,
+    required this.start,
+    required this.end,
+    required this.firstDate,
+    required this.lastDate,
+    required this.onDayTapped,
+  });
+
+  static const _weekdays = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final firstOfMonth = DateTime(month.year, month.month, 1);
+    final daysInMonth = DateTime(month.year, month.month + 1, 0).day;
+    final leadingBlanks = firstOfMonth.weekday % 7; // Sunday = 0
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+
+    final cells = <Widget>[];
+    for (var i = 0; i < leadingBlanks; i++) {
+      cells.add(const SizedBox(height: 36));
+    }
+
+    for (var d = 1; d <= daysInMonth; d++) {
+      final date = DateTime(month.year, month.month, d);
+      final disabled = date.isBefore(firstDate) || date.isAfter(lastDate);
+      final isStart = start != null && date == start;
+      final isEnd = end != null && date == end;
+      final isEndpoint = isStart || isEnd;
+      final inBetween = start != null && end != null && date.isAfter(start!) && date.isBefore(end!);
+      final isToday = date == today;
+
+      final rangeFill = colors.primary.withValues(alpha: 0.16);
+      BorderRadius? trackRadius;
+      if (isStart && isEnd) {
+        trackRadius = BorderRadius.circular(18);
+      } else if (isStart && end != null) {
+        trackRadius = const BorderRadius.horizontal(left: Radius.circular(18));
+      } else if (isEnd && start != null) {
+        trackRadius = const BorderRadius.horizontal(right: Radius.circular(18));
+      }
+
+      cells.add(
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: disabled ? null : () => onDayTapped(date),
+          child: Container(
+            height: 36,
+            margin: const EdgeInsets.symmetric(vertical: 2),
+            decoration: BoxDecoration(
+              color: (inBetween || (isEndpoint && start != null && end != null && start != end))
+                  ? rangeFill
+                  : null,
+              borderRadius: trackRadius,
+            ),
+            alignment: Alignment.center,
+            child: Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: isEndpoint ? colors.primary : null,
+                shape: BoxShape.circle,
+                border: isToday && !isEndpoint
+                    ? Border.all(color: colors.primary, width: 1.5)
+                    : null,
+              ),
+              alignment: Alignment.center,
+              child: Text(
+                '$d',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: disabled
+                      ? colors.onSurfaceVariant.withValues(alpha: 0.35)
+                      : isEndpoint
+                      ? colors.onPrimary
+                      : inBetween
+                      ? colors.primary
+                      : colors.onSurface,
+                  fontWeight: (isEndpoint || inBetween || isToday) ? FontWeight.w800 : FontWeight.w500,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    while (cells.length % 7 != 0) {
+      cells.add(const SizedBox(height: 36));
+    }
+
+    final rows = <Widget>[
+      Row(
+        children: [
+          for (final w in _weekdays)
+            Expanded(
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Text(
+                    w,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    ];
+
+    for (var r = 0; r < cells.length; r += 7) {
+      rows.add(
+        Row(
+          children: [
+            for (var c = 0; c < 7; c++) Expanded(child: cells[r + c]),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: rows,
+    );
+  }
 }
