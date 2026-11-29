@@ -15,6 +15,7 @@ import 'package:basa_capstone/ui/admin/admin_scope.dart';
 import 'package:basa_capstone/ui/basa_scope.dart';
 import 'package:basa_capstone/ui/common/pickers.dart';
 import 'package:basa_capstone/ui/dashboard/dashboard_bento.dart';
+import 'package:basa_capstone/ui/dashboard/trend_chart_view.dart';
 import 'package:basa_capstone/ui/dashboard/trends_screen.dart';
 import 'package:basa_capstone/ui/theme/basa_theme.dart';
 import 'package:basa_capstone/viewmodels/admin_viewmodels.dart';
@@ -145,6 +146,99 @@ void main() {
       'closes_on': '2026-08-14',
       'skipped': 0,
     });
+
+    // Seed two tutors, two ARAL classes, two ARAL enrollments, and monthly sessions + attendance in Aug & Sep 2026.
+    await db.insert('users', {
+      'id': '00000000-0000-0000-0000-00000000fd11',
+      'email': 'edgar@test',
+      'full_name': 'Edgar P. Sumalinog',
+      'role': 'tutor',
+      'school_id': 1,
+      'is_active': 1,
+    });
+    await db.insert('users', {
+      'id': '00000000-0000-0000-0000-00000000fd12',
+      'email': 'marites@test',
+      'full_name': 'Marites L. Cuizon',
+      'role': 'tutor',
+      'school_id': 1,
+      'is_active': 1,
+    });
+    await db.insert('aral_classes', {
+      'id': -11,
+      'school_id': 1,
+      'school_year': _year,
+      'class_name': 'ARAL-R-G1-01',
+      'grade_level': 1,
+      'program': 'ks1',
+      'tutor_id': '00000000-0000-0000-0000-00000000fd11',
+    });
+    await db.insert('aral_classes', {
+      'id': -12,
+      'school_id': 1,
+      'school_year': _year,
+      'class_name': 'ARAL-R-G4-01',
+      'grade_level': 4,
+      'program': 'ks2_basic',
+      'tutor_id': '00000000-0000-0000-0000-00000000fd12',
+    });
+    await db.insert('aral_enrollments', {
+      'id': -10,
+      'student_id': 1,
+      'school_id': 1,
+      'section_id': 1,
+      'class_id': -11,
+      'school_year': _year,
+      'key_stage': 'ks1',
+      'entered_on': '2026-08-01',
+      'basis_source': 'manual',
+    });
+    await db.insert('aral_enrollments', {
+      'id': -11,
+      'student_id': 2,
+      'school_id': 1,
+      'section_id': 2,
+      'class_id': -12,
+      'school_year': _year,
+      'key_stage': 'ks2',
+      'track': 'basic',
+      'entered_on': '2026-08-01',
+      'basis_source': 'manual',
+    });
+    await db.insert('aral_sessions', {
+      'id': -101,
+      'tutor_id': '00000000-0000-0000-0000-00000000fd11',
+      'school_id': 1,
+      'school_year': _year,
+      'class_id': -11,
+      'session_no': 1,
+      'held_on': '2026-08-10',
+      'minutes': 45,
+      'setup': 'pull_out',
+    });
+    await db.insert('aral_sessions', {
+      'id': -102,
+      'tutor_id': '00000000-0000-0000-0000-00000000fd12',
+      'school_id': 1,
+      'school_year': _year,
+      'class_id': -12,
+      'session_no': 1,
+      'held_on': '2026-09-14',
+      'minutes': 45,
+      'setup': 'pull_out',
+    });
+    await db.insert('aral_attendance', {
+      'id': -201,
+      'session_id': -101,
+      'enrollment_id': -10,
+      'mark': 'present',
+    });
+    await db.insert('aral_attendance', {
+      'id': -202,
+      'session_id': -102,
+      'enrollment_id': -11,
+      'mark': 'present',
+    });
   });
 
   testWidgets('coordinator trends: compact year picker, no A section toggle, KPI strip, category tabs and clean titles', (
@@ -201,6 +295,31 @@ void main() {
     await tester.pump();
     expect(find.text('ARAL Exits (Grades 4–10)'), findsOneWidget);
     expect(find.text('ARAL Sessions per Month'), findsOneWidget);
+    expect(find.text('ARAL Attendance per Month'), findsOneWidget);
+
+    // Verify plain-language month labels, "2 months" chip (no "pts" jargon), headline KPIs, and tutor filter pills.
+    expect(find.textContaining('pts'), findsNothing);
+    expect(find.text('2 months'), findsNWidgets(2));
+    expect(find.text('2 sessions total'), findsOneWidget);
+    expect(find.text('100.0% avg attendance'), findsOneWidget);
+    expect(find.text('Aug'), findsWidgets);
+    expect(find.text('Sep'), findsWidgets);
+    expect(find.text('All tutors'), findsOneWidget);
+    expect(find.text('Edgar P. Sumalinog'), findsOneWidget);
+    expect(find.text('Marites L. Cuizon'), findsOneWidget);
+
+    // Isolate tutor "Edgar P. Sumalinog" via pill, then switch to Table view.
+    await tester.ensureVisible(find.text('Edgar P. Sumalinog'));
+    await tester.pump();
+    await tester.tap(find.text('Edgar P. Sumalinog'));
+    await tester.pump();
+    expect(find.text('1 session total'), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(const ValueKey<MonthlyDisplayMode>(MonthlyDisplayMode.table)));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey<MonthlyDisplayMode>(MonthlyDisplayMode.table)));
+    await tester.pump();
+    expect(find.text('TUTOR / SERIES'), findsNWidgets(2));
 
     // Phone + dark mode: no overflow or exceptions.
     await _show(tester, size: const Size(400, 860), brightness: Brightness.dark);

@@ -444,15 +444,17 @@ class SegmentedTrendCard extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 14),
-          Text(
-            'Breakdown · $focusRoundLabel',
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: colors.onSurfaceVariant,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.4,
+          if (visibleIndices.length > 1) ...[
+            Text(
+              'Breakdown · $focusRoundLabel',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: colors.onSurfaceVariant,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.4,
+              ),
             ),
-          ),
-          const SizedBox(height: 6),
+            const SizedBox(height: 6),
+          ],
           Wrap(
             spacing: 8,
             runSpacing: 6,
@@ -587,7 +589,7 @@ class TutorActivityBentoCard extends StatelessWidget {
       eyebrow: 'ARAL activity',
       title: 'Monthly sessions & attendance',
       icon: Icons.insights_outlined,
-      trailing: StatusChip('${months.length} mo', tone: StatusTone.neutral),
+      trailing: StatusChip('${months.length} ${months.length == 1 ? 'month' : 'months'}', tone: StatusTone.neutral),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -595,7 +597,7 @@ class TutorActivityBentoCard extends StatelessWidget {
           for (var i = start; i < months.length; i++) ...[
             if (i > start) const SizedBox(height: 10),
             _MonthActivityRow(
-              month: months[i],
+              month: formatYearMonthLabel(months[i], includeYear: true),
               sessions: (i < sessValues.length ? sessValues[i] : null)?.toInt() ?? 0,
               maxSessions: maxSess,
               attendancePct: (i < attValues.length ? attValues[i] : null)?.toDouble(),
@@ -1082,6 +1084,61 @@ Color seriesColorFor(
     Color.lerp(c.tertiary, c.primary, 0.5)!,
   ];
   return fallback[fallbackIndex % fallback.length];
+}
+
+/// Distinct categorical colour for tutor / school time-series lines and stacked
+/// columns, derived from [ColorScheme] so it stays accessible in both light and
+/// dark modes and never collides with `School total` / `Region total` (`onSurface`).
+Color tutorSeriesColor(ColorScheme c, int index) {
+  final isDark = c.brightness == Brightness.dark;
+  final palette = <Color>[
+    c.primary,
+    c.tertiary,
+    c.secondary,
+    isDark ? const Color(0xFFB388FF) : const Color(0xFF6D28D9), // Violet
+    Color.lerp(c.tertiary, c.primary, 0.48)!, // Teal
+    Color.lerp(c.secondary, c.error, 0.55)!, // Coral Orange
+    isDark ? const Color(0xFFF48FB1) : const Color(0xFFBE185D), // Rose
+    isDark ? const Color(0xFF8C9EFF) : const Color(0xFF3730A3), // Indigo
+  ];
+  return palette[index % palette.length];
+}
+
+/// Whether [seriesName] is a synthetic aggregate series (`School total` or `Region total`).
+bool isAggregateSeriesName(String seriesName) {
+  final n = seriesName.trim().toLowerCase();
+  return n == 'school total' || n == 'region total';
+}
+
+const List<String> _bentoShortMonths = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+/// Formats `YYYY-MM` (`"2026-08"`) as `"Aug"` (or `"Aug 2026"` when [includeYear] is true).
+String formatYearMonthLabel(String raw, {bool includeYear = false}) {
+  final m = RegExp(r'^(\d{4})-(0[1-9]|1[0-2])$').firstMatch(raw.trim());
+  if (m == null) return raw;
+  final year = m.group(1)!;
+  final monthIdx = int.parse(m.group(2)!) - 1;
+  final shortName = _bentoShortMonths[monthIdx];
+  return includeYear ? '$shortName $year' : shortName;
+}
+
+/// Formats a span of `YYYY-MM` labels as `"Aug–Nov 2026"` (or `"Aug 2026 – Feb 2027"`).
+String formatMonthSpanLabel(List<String> ymLabels) {
+  if (ymLabels.isEmpty) return '';
+  if (ymLabels.length == 1) return formatYearMonthLabel(ymLabels.first, includeYear: true);
+  final first = ymLabels.first.trim();
+  final last = ymLabels.last.trim();
+  final m1 = RegExp(r'^(\d{4})-(0[1-9]|1[0-2])$').firstMatch(first);
+  final m2 = RegExp(r'^(\d{4})-(0[1-9]|1[0-2])$').firstMatch(last);
+  if (m1 == null || m2 == null) return '$first – $last';
+  final y1 = m1.group(1)!;
+  final y2 = m2.group(1)!;
+  final s1 = _bentoShortMonths[int.parse(m1.group(2)!) - 1];
+  final s2 = _bentoShortMonths[int.parse(m2.group(2)!) - 1];
+  return y1 == y2 ? '$s1–$s2 $y1' : '$s1 $y1 – $s2 $y2';
 }
 
 List<Color> _seriesPalette(ColorScheme c, List<TrendSeries> series, {required bool progressColors}) => [

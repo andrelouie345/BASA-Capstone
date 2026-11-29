@@ -53,6 +53,8 @@ class _TrendsScreenState extends State<TrendsScreen> {
   String? _crlaVariant;
   TrendCategoryTab _tab = TrendCategoryTab.all;
   String _roundFilter = 'All';
+  String? _selectedTutor;
+  MonthlyDisplayMode _monthlyDisplayMode = MonthlyDisplayMode.chart;
   int _reload = 0;
 
   @override
@@ -117,6 +119,8 @@ class _TrendsScreenState extends State<TrendsScreen> {
               builder: (context, data, _) => _TutorTrendsView(
                 year: _year!,
                 data: data,
+                displayMode: _monthlyDisplayMode,
+                onDisplayModeChanged: (m) => setState(() => _monthlyDisplayMode = m),
               ),
             )
           else
@@ -208,13 +212,20 @@ class _TrendsScreenState extends State<TrendsScreen> {
                 year: _year!,
                 isSuperadmin: isSuperadmin,
                 selectedSchoolId: _superadminSchoolId,
-                onSchoolChanged: (id) => setState(() => _superadminSchoolId = id),
+                onSchoolChanged: (id) => setState(() {
+                  _superadminSchoolId = id;
+                  _selectedTutor = null;
+                }),
                 selectedCategory: _tab,
                 onCategoryChanged: (c) => setState(() => _tab = c),
                 selectedRound: _roundFilter,
                 onRoundChanged: (r) => setState(() => _roundFilter = r),
                 crlaVariant: _crlaVariant,
                 onCrlaVariantChanged: (v) => setState(() => _crlaVariant = v),
+                selectedTutor: _selectedTutor,
+                onTutorSelected: (t) => setState(() => _selectedTutor = t),
+                monthlyDisplayMode: _monthlyDisplayMode,
+                onMonthlyDisplayModeChanged: (m) => setState(() => _monthlyDisplayMode = m),
                 data: data,
               ),
             ),
@@ -391,8 +402,15 @@ class _TrendsIdentityBanner extends StatelessWidget {
 class _TutorTrendsView extends StatelessWidget {
   final String year;
   final _TutorTrendsData data;
+  final MonthlyDisplayMode displayMode;
+  final ValueChanged<MonthlyDisplayMode> onDisplayModeChanged;
 
-  const _TutorTrendsView({required this.year, required this.data});
+  const _TutorTrendsView({
+    required this.year,
+    required this.data,
+    required this.displayMode,
+    required this.onDisplayModeChanged,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -407,6 +425,7 @@ class _TutorTrendsView extends StatelessWidget {
         ? const <num>[]
         : data.attendance.series.first.values.whereType<num>().toList();
     final latestAtt = attValues.isEmpty ? null : attValues.last.toDouble();
+    final tutorNames = [for (final s in data.sessions.series) if (!isAggregateSeriesName(s.name)) s.name];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -439,7 +458,7 @@ class _TutorTrendsView extends StatelessWidget {
               value: '$activeMonths',
               subtitle: activeMonths == 0
                   ? 'Log a session to start tracking'
-                  : '${data.sessions.xLabels.first} – ${data.sessions.xLabels.last}',
+                  : formatMonthSpanLabel(data.sessions.xLabels),
               icon: Icons.calendar_month_outlined,
             ),
             BentoKpiTile(
@@ -447,7 +466,7 @@ class _TutorTrendsView extends StatelessWidget {
               value: latestAtt == null ? '—' : '${latestAtt.toStringAsFixed(0)}%',
               subtitle: latestAtt == null
                   ? 'No counted attendance marks yet'
-                  : 'Present / (present + absent) in ${data.attendance.xLabels.last}',
+                  : 'Present / (present + absent) in ${formatYearMonthLabel(data.attendance.xLabels.last, includeYear: true)}',
               icon: Icons.how_to_reg_outlined,
             ),
           ],
@@ -457,25 +476,34 @@ class _TutorTrendsView extends StatelessWidget {
           sessions: data.sessions,
           attendance: data.attendance,
         ),
-        const SizedBox(height: 14),
+        if (!data.sessions.isEmpty || !data.attendance.isEmpty) ...[
+          const SizedBox(height: 14),
+          MonthlyActivityControlBar(
+            tutorNames: tutorNames,
+            selectedTutor: null,
+            onTutorSelected: (_) {},
+            displayMode: displayMode,
+            onDisplayModeChanged: onDisplayModeChanged,
+          ),
+        ],
+        const SizedBox(height: 12),
         BentoGrid(
           desktopColumns: 2,
           tabletColumns: 1,
           phoneColumns: 1,
           children: [
-            _TrendChartBentoCard(
+            MonthlySessionsChartCard(
               eyebrow: 'ARAL SESSIONS · MONTHLY',
               title: 'ARAL Sessions per Month',
-              icon: Icons.event_repeat_rounded,
-              safeChart: _SafeChart(chart: data.sessions),
+              chart: data.sessions,
+              displayMode: displayMode,
               emptyMessage: 'No ARAL sessions recorded for $year yet.',
             ),
-            _TrendChartBentoCard(
+            MonthlyAttendanceChartCard(
               eyebrow: 'ARAL ATTENDANCE · MONTHLY',
               title: 'ARAL Attendance per Month',
-              icon: Icons.how_to_reg_outlined,
-              safeChart: _SafeChart(chart: data.attendance),
-              valuesArePercent100: true,
+              chart: data.attendance,
+              displayMode: displayMode,
               emptyMessage: 'No ARAL attendance marks recorded for $year yet.',
             ),
           ],
@@ -498,6 +526,10 @@ class _AdminTrendsView extends StatelessWidget {
   final ValueChanged<String> onRoundChanged;
   final String? crlaVariant;
   final ValueChanged<String?> onCrlaVariantChanged;
+  final String? selectedTutor;
+  final ValueChanged<String?> onTutorSelected;
+  final MonthlyDisplayMode monthlyDisplayMode;
+  final ValueChanged<MonthlyDisplayMode> onMonthlyDisplayModeChanged;
   final _AdminTrendsData data;
 
   const _AdminTrendsView({
@@ -511,6 +543,10 @@ class _AdminTrendsView extends StatelessWidget {
     required this.onRoundChanged,
     required this.crlaVariant,
     required this.onCrlaVariantChanged,
+    required this.selectedTutor,
+    required this.onTutorSelected,
+    required this.monthlyDisplayMode,
+    required this.onMonthlyDisplayModeChanged,
     required this.data,
   });
 
@@ -572,11 +608,11 @@ class _AdminTrendsView extends StatelessWidget {
     final attSeries = data.attendance.chart.series.lastOrNull;
     final attVals = attSeries?.values.whereType<num>().toList() ?? const [];
     final latestAtt = attVals.isEmpty ? null : attVals.last.round();
+    final moCount = c.xLabels.length;
+    final moText = '$moCount ${moCount == 1 ? 'month' : 'months'}';
     return (
       value: '$total',
-      subtitle: latestAtt == null
-          ? 'Across ${c.xLabels.length} ${c.xLabels.length == 1 ? 'month' : 'months'}'
-          : '${c.xLabels.length} mo · Latest attendance $latestAtt%',
+      subtitle: latestAtt == null ? 'Across $moText' : '$moText · Latest attendance $latestAtt%',
     );
   }
 
@@ -659,20 +695,40 @@ class _AdminTrendsView extends StatelessWidget {
       emptyMessage: 'No Division ARAL report results recorded for $year yet.',
     );
 
-    final aralSessionsCard = _TrendChartBentoCard(
+    final tutorNames = [
+      for (final s in data.sessions.chart.series)
+        if (!isAggregateSeriesName(s.name)) s.name,
+    ];
+    final hasMonthlyData =
+        data.sessions.error == null && (!data.sessions.chart.isEmpty || !data.attendance.chart.isEmpty);
+
+    final monthlyControlBar = hasMonthlyData
+        ? MonthlyActivityControlBar(
+            tutorNames: tutorNames,
+            selectedTutor: tutorNames.contains(selectedTutor) ? selectedTutor : null,
+            onTutorSelected: onTutorSelected,
+            displayMode: monthlyDisplayMode,
+            onDisplayModeChanged: onMonthlyDisplayModeChanged,
+          )
+        : null;
+
+    final aralSessionsCard = MonthlySessionsChartCard(
       eyebrow: 'ARAL ACTIVITY · MONTHLY',
       title: 'ARAL Sessions per Month',
-      icon: Icons.event_repeat_rounded,
-      safeChart: data.sessions,
+      chart: data.sessions.chart,
+      error: data.sessions.error,
+      selectedTutor: tutorNames.contains(selectedTutor) ? selectedTutor : null,
+      displayMode: monthlyDisplayMode,
       emptyMessage: 'No ARAL sessions recorded for $year yet.',
     );
 
-    final aralAttendanceCard = _TrendChartBentoCard(
+    final aralAttendanceCard = MonthlyAttendanceChartCard(
       eyebrow: 'ARAL ATTENDANCE · MONTHLY',
       title: 'ARAL Attendance per Month',
-      icon: Icons.how_to_reg_outlined,
-      safeChart: data.attendance,
-      valuesArePercent100: true,
+      chart: data.attendance.chart,
+      error: data.attendance.error,
+      selectedTutor: tutorNames.contains(selectedTutor) ? selectedTutor : null,
+      displayMode: monthlyDisplayMode,
       emptyMessage: 'No ARAL attendance marks recorded for $year yet.',
     );
 
@@ -781,6 +837,10 @@ class _AdminTrendsView extends StatelessWidget {
                 phoneColumns: 1,
                 children: [aralCrlaCard, aralPhilCard],
               ),
+              if (monthlyControlBar != null) ...[
+                const SizedBox(height: 14),
+                monthlyControlBar,
+              ],
               const SizedBox(height: 12),
               BentoGrid(
                 desktopColumns: 2,
@@ -822,6 +882,10 @@ class _AdminTrendsView extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               aralExitsCard,
+              if (monthlyControlBar != null) ...[
+                const SizedBox(height: 14),
+                monthlyControlBar,
+              ],
               const SizedBox(height: 12),
               BentoGrid(
                 desktopColumns: 2,
@@ -1097,7 +1161,7 @@ class _TrendChartBentoCard extends StatelessWidget {
       title: title,
       icon: icon,
       trailing: chart.xLabels.length > 1
-          ? StatusChip('${chart.xLabels.length} pts', tone: StatusTone.neutral)
+          ? StatusChip('${chart.xLabels.length} rounds', tone: StatusTone.neutral)
           : null,
       child: TrendChartView(
         chart: chart,
