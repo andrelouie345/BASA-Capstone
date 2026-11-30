@@ -131,10 +131,22 @@ void main() {
   testWidgets('part 1', (tester) async {
     final a = (await tester.runAsync(_attempt))!;
     await _open(tester, CrlaMarkingScreen(assessmentId: a));
-    expect(find.text('1. task1-1'), findsOneWidget);
-    await _tap(tester, find.byKey(const Key('item-task1-1-right')));
+    final prompt = find.text('1. task1-1');
+    final right = find.byKey(const Key('item-task1-1-right'));
+    expect(prompt, findsOneWidget);
+    expect(find.text('0 of 10 marked'), findsOneWidget);
+    expect(tester.getTopLeft(right).dy, greaterThanOrEqualTo(tester.getBottomLeft(prompt).dy));
+    await _tap(tester, right);
     await _tap(tester, find.byKey(const Key('item-task1-2-wrong')));
-    expect(find.textContaining('1/10'), findsWidgets);
+    expect(find.text('Score: 1/10'), findsOneWidget);
+    expect(find.text('2 of 10 marked'), findsOneWidget);
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    await _settle(tester);
+    expect(find.text('Score: 1/10'), findsOneWidget);
+    expect(find.text('2 of 10 marked'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.binding.setSurfaceSize(const Size(400, 860));
+    await _settle(tester);
     await _tap(tester, _button('Done with Task 1'));
     expect(find.text('8 items not marked will count as wrong.'), findsOneWidget);
     await _tap(tester, find.descendant(of: find.byType(AlertDialog), matching: find.text('Done')));
@@ -176,6 +188,39 @@ void main() {
     final s = await _state(tester, a);
     expect(s.miscues, 0);
     expect(s.evidence.words.map((w) => (w.wordIndex, w.kind)), [(4, CrlaWordMarkKind.selfCorrected)]);
+  });
+
+  testWidgets('at the time limit remove mistaken marks before choosing the last word', (tester) async {
+    final a = (await tester.runAsync(() async {
+      final a = await _attempt();
+      final start = DateTime.now().subtract(const Duration(seconds: 130));
+      await _t.crlaVm.startStoryTimer(a, 1, at: start);
+      await _t.crlaVm.toggleWord(a, 7);
+      await _t.crlaVm.toggleWord(a, 9, kind: CrlaWordMarkKind.selfCorrected);
+      await _t.crlaVm.storyTimer(a, now: start.add(const Duration(seconds: 130)));
+      return a;
+    }))!;
+    await _open(tester, CrlaMarkingScreen(assessmentId: a));
+    expect(find.text('Tap the last word the learner reached'), findsOneWidget);
+    expect(find.textContaining('Hold it for a self-correction'), findsNothing);
+    await _tap(tester, find.text('t4'));
+    expect(find.text('A word after the last word reached is marked; remove that mark first.'), findsOneWidget);
+    expect((await _state(tester, a)).lastWordNeeded, isTrue);
+
+    await _tap(tester, _button('Remove mistaken marks'));
+    expect(find.text('Tap a marked word to remove its mark.'), findsOneWidget);
+    await _tap(tester, find.text('t4'));
+    expect((await _state(tester, a)).lastWordReached, isNull);
+    await _tap(tester, find.text('t7'));
+    await _tap(tester, find.text('t9'));
+    expect((await _state(tester, a)).evidence.words, isEmpty);
+
+    await _tap(tester, _button('Choose last word'));
+    await _tap(tester, find.text('t4'));
+    final state = await _state(tester, a);
+    expect((state.lastWordNeeded, state.lastWordReached, state.wordsRead), (false, 4, 5));
+    expect(find.text('Remove mistaken marks'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('question', (tester) async {

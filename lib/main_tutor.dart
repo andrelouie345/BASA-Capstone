@@ -13,6 +13,7 @@ import 'core/wiring/data_dir.dart';
 import 'core/wiring/wire_shared.dart';
 import 'core/wiring/wire_tutor.dart';
 import 'ui/home/home_sections.dart';
+import 'ui/common/basa_brand.dart';
 
 const _title = 'BASA Tutor';
 
@@ -20,6 +21,16 @@ Future<void> main() async {
   // Same start-up as the admin app (see lib/main.dart): binding first, then
   // the bundled SQLite through FFI on every platform.
   WidgetsFlutterBinding.ensureInitialized();
+  runApp(const BasaStartupLoadingApp(title: _title));
+  try {
+    await _start();
+  } catch (error, stack) {
+    FlutterError.reportError(FlutterErrorDetails(exception: error, stack: stack, library: 'BASA startup'));
+    runApp(const BasaStartupErrorApp(title: _title, message: 'BASA could not open. Close the app and try again.'));
+  }
+}
+
+Future<void> _start() async {
   sqfliteFfiInit();
   databaseFactory = databaseFactoryFfi;
 

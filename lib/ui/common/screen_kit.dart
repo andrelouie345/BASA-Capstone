@@ -779,7 +779,7 @@ class LetterBadge extends StatelessWidget {
   }
 }
 
-/// The spinner a loading body shows.
+/// Branded status feedback while a screen loads.
 class LoadingNote extends StatelessWidget {
   final String? label;
   const LoadingNote({super.key, this.label});
@@ -787,22 +787,30 @@ class LoadingNote extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(width: 32, height: 32, child: CircularProgressIndicator(strokeWidth: 3)),
-            if (label != null) ...[
-              const SizedBox(height: 14),
-              Text(
-                label!,
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+        padding: const EdgeInsets.all(14),
+        child: Semantics(
+          liveRegion: true,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox.square(
+                dimension: 42,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    const Positioned.fill(child: CircularProgressIndicator(strokeWidth: 2.5)),
+                    Icon(Icons.auto_stories_outlined, size: 18, color: colors.primary),
+                  ],
+                ),
               ),
+              const SizedBox(height: 8),
+              Text(label ?? 'Loading…', textAlign: TextAlign.center,
+                style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant)),
             ],
-          ],
+          ),
         ),
       ),
     );

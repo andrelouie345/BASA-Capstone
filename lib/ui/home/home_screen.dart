@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 
 import '../auth/account_menu.dart';
 import '../basa_scope.dart';
+import '../common/basa_brand.dart';
 import '../common/connection_status.dart';
 import '../common/screen_kit.dart';
 import '../common/signed_in_user.dart';
@@ -58,22 +59,41 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) setState(() => _epoch++);
   }
 
+  Future<void> _findScreen(bool superadmin) async {
+    final options = [
+      for (final section in widget.sections)
+        for (final group in section.groups)
+          for (final entry in _visibleEntries(group.entries, superadmin))
+            if (entry.builder != null) (entry: entry, section: section.label),
+    ];
+    final match = await showSearchPick(
+      context,
+      title: 'Find a screen',
+      options: options,
+      label: (option) => '${option.entry.title} · ${option.section}',
+    );
+    if (mounted && match != null) await _open(match.entry);
+  }
+
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final wide = width >= _railWidth;
     final useDrawer = !wide && widget.sections.length > 5;
-    final title = _index == 0 ? widget.title : _section.label;
+    final me = vmsOf(context).auth.currentUser;
+    final superadmin = me != null && isSuperadmin(me);
 
     final page = _SectionPage(
       key: ValueKey('${_section.id}-$_epoch'),
       section: _section,
+      superadmin: superadmin,
       onOpen: _open,
+      onFindScreen: () => _findScreen(superadmin),
     );
 
     final scaffold = Scaffold(
       appBar: AppBar(
-        title: Text(title),
+        title: Text(widget.title),
         actions: [
           ConnectionStatusChip(
             key: ValueKey('chip-$_epoch'),
@@ -143,19 +163,19 @@ class _HomeScreenState extends State<HomeScreen> {
 }
 
 /// One section: its groups of screen cards; the Home section also greets.
+List<HomeEntry> _visibleEntries(List<HomeEntry> entries, bool superadmin) =>
+    [for (final entry in entries) if (!entry.superadminOnly || superadmin) entry];
+
 class _SectionPage extends StatelessWidget {
   final HomeSection section;
+  final bool superadmin;
   final ValueChanged<HomeEntry> onOpen;
-  const _SectionPage({super.key, required this.section, required this.onOpen});
+  final VoidCallback onFindScreen;
+  const _SectionPage({super.key, required this.section, required this.superadmin, required this.onOpen, required this.onFindScreen});
 
   @override
   Widget build(BuildContext context) {
     final isHome = section.id == HomeSectionIds.home;
-    // Superadmin-only cards (HomeEntry.superadminOnly) for the superadmin only.
-    final me = vmsOf(context).auth.currentUser;
-    final superadmin = me != null && isSuperadmin(me);
-    List<HomeEntry> visible(List<HomeEntry> entries) =>
-        [for (final e in entries) if (!e.superadminOnly || superadmin) e];
     return Column(
       children: [
         const PendingWorkBanner(),
@@ -169,12 +189,10 @@ class _SectionPage extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (isHome) ...[
-                        const _WelcomeCard(),
-                        const SizedBox(height: 20),
-                      ],
+                      _WorkspaceHeader(section: section, isHome: isHome, onFindScreen: onFindScreen),
+                      const SizedBox(height: 24),
                       for (final g in section.groups)
-                        if (visible(g.entries) case final entries when entries.isNotEmpty) ...[
+                        if (_visibleEntries(g.entries, superadmin) case final entries when entries.isNotEmpty) ...[
                           _GroupTitle(g.title),
                           const SizedBox(height: 10),
                           _EntryGrid(entries: entries, onOpen: onOpen),
@@ -200,11 +218,10 @@ class _GroupTitle extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Text(
-      text.toUpperCase(),
-      style: theme.textTheme.labelMedium?.copyWith(
-        color: theme.colorScheme.primary,
+      text,
+      style: theme.textTheme.titleMedium?.copyWith(
+        color: theme.colorScheme.onSurface,
         fontWeight: FontWeight.w700,
-        letterSpacing: 1.1,
       ),
     );
   }
@@ -305,7 +322,7 @@ class _EntryCardState extends State<_EntryCard> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(entry.title, style: theme.textTheme.titleSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        Text(entry.title, style: theme.textTheme.titleMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
                         const SizedBox(height: 2),
                         Text(
                           entry.description,
@@ -334,79 +351,89 @@ class _EntryCardState extends State<_EntryCard> {
   }
 }
 
-/// Crisp, flat bento hero header on the Home tab: date, greeting, signed-in
-/// identity, and offline pill aligned to a single left/right edge.
-class _WelcomeCard extends StatelessWidget {
-  const _WelcomeCard();
+/// The Home cover puts search within reach. Other destinations share a header
+/// so people keep their place when switching between work areas.
+class _WorkspaceHeader extends StatelessWidget {
+  final HomeSection section;
+  final bool isHome;
+  final VoidCallback onFindScreen;
+
+  const _WorkspaceHeader({required this.section, required this.isHome, required this.onFindScreen});
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final auth = BasaScope.of(context).auth;
-    final now = DateTime.now();
-    return Container(
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(BasaRadius.large),
-        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.85)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+    if (!isHome) {
+      return Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 16,
+        runSpacing: 8,
         children: [
-          Container(height: 4, color: colors.primary),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  _longDate(now).toUpperCase(),
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: colors.primary,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.0,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  greetingFor(now),
-                  style: theme.textTheme.headlineMedium?.copyWith(color: colors.onSurface),
-                ),
-                const SizedBox(height: 6),
-                const ListTileTheme(
-                  data: ListTileThemeData(contentPadding: EdgeInsets.zero),
-                  child: SignedInUserTile(),
-                ),
-                if (auth.isOffline)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: colors.secondaryContainer,
-                        borderRadius: BorderRadius.circular(BasaRadius.small),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(Icons.cloud_off, size: 17, color: colors.onSecondaryContainer),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Signed in offline: your work is saved on this device until you send it.',
-                              style: theme.textTheme.bodySmall?.copyWith(color: colors.onSecondaryContainer),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+          Text(section.label, style: theme.textTheme.headlineLarge),
+          TextButton.icon(
+            onPressed: onFindScreen,
+            icon: const Icon(Icons.search_rounded),
+            label: const Text('Find a screen'),
           ),
         ],
-      ),
+      );
+    }
+    final now = DateTime.now();
+    final auth = BasaScope.of(context).auth;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DecoratedBox(
+          decoration: BoxDecoration(color: colors.primary, borderRadius: BorderRadius.circular(24)),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 22),
+            child: LayoutBuilder(
+              builder: (context, bounds) {
+                final message = Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(_longDate(now), style: theme.textTheme.labelLarge?.copyWith(color: colors.onPrimary)),
+                    const SizedBox(height: 6),
+                    Text(
+                      greetingFor(now),
+                      style: theme.textTheme.displaySmall?.copyWith(color: colors.onPrimary, fontFamily: 'Georgia'),
+                    ),
+                    const SizedBox(height: 18),
+                    FilledButton.tonalIcon(
+                      onPressed: onFindScreen,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: colors.secondaryContainer,
+                        foregroundColor: colors.onSecondaryContainer,
+                      ),
+                      icon: const Icon(Icons.search_rounded),
+                      label: const Text('Find a screen'),
+                    ),
+                  ],
+                );
+                if (bounds.maxWidth < 600) return message;
+                return Row(
+                  children: [
+                    Expanded(flex: 6, child: message),
+                    const SizedBox(width: 20),
+                    const Expanded(flex: 4, child: SizedBox(height: 180, child: BasaReadingArtwork())),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        const Card(child: SignedInUserTile(showEmail: false)),
+        if (auth.isOffline) ...[
+          const SizedBox(height: 10),
+          const NoticeBanner(
+            'Offline. Your work is saved here until you send it.',
+            icon: Icons.cloud_off_outlined,
+          ),
+        ],
+      ],
     );
   }
 }

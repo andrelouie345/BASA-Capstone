@@ -49,6 +49,7 @@ enum _ItemMark { right, wrong, self }
 class _CrlaMarkingScreenState extends State<CrlaMarkingScreen> {
   int _reload = 0;
   int? _pickedStory;
+  bool _editingWordMarks = false;
   // One marking call at a time: a quick double tap must not mark and unmark.
   bool _busy = false;
   void _again() => setState(() => _reload++);
@@ -61,7 +62,8 @@ class _CrlaMarkingScreenState extends State<CrlaMarkingScreen> {
     _busy = true;
     final crla = vmsOf(context).crla;
     try {
-      await call(crla, false);
+      final state = await call(crla, false);
+      if (!state.lastWordNeeded) _editingWordMarks = false;
     } on ViewModelException catch (e) {
       if (!mounted) return;
       if (e.message == _switchTask2) {
@@ -175,12 +177,26 @@ class _CrlaMarkingScreenState extends State<CrlaMarkingScreen> {
   Widget _part1(BuildContext context, _MarkData d) {
     final s = d.state;
     final marks = {for (final m in s.evidence.part1) (m.task, m.itemNo): m};
-    Widget task(CrlaTask t, int? score, {required bool done}) {
+    Widget task(CrlaTask t, int? score, {bool? done}) {
       final items = d.form.items[t] ?? const <CrlaPart1Item>[];
+      final marked = items.where((item) => marks.containsKey((t, item.itemNo))).length;
+      final complete = done ?? marked == items.length;
       return SectionCard(
-        title: '${crlaTaskLabel(t)} · ${score ?? 0}/${items.length}',
+        title: crlaTaskLabel(t),
         icon: Icons.abc,
         children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              StatusChip('Score: ${score ?? 0}/${items.length}'),
+              StatusChip(
+                complete ? 'Complete' : '$marked of ${items.length} marked',
+                tone: complete ? StatusTone.good : StatusTone.neutral,
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
           for (final item in items)
             _ItemRow(
               task: t,
@@ -192,12 +208,12 @@ class _CrlaMarkingScreenState extends State<CrlaMarkingScreen> {
               },
               onTap: (current, tapped) => _item(t, item.itemNo, current, tapped),
             ),
-          if (!done) ...[
+          if (!complete) ...[
             const SizedBox(height: 8),
             Align(
               alignment: Alignment.centerRight,
               child: FilledButton.tonal(
-                onPressed: () => _done(t, items.where((i) => !marks.containsKey((t, i.itemNo))).length),
+                onPressed: () => _done(t, items.length - marked),
                 child: Text('Done with ${t == CrlaTask.task1 ? 'Task 1' : 'Task 2'}'),
               ),
             ),
@@ -207,8 +223,7 @@ class _CrlaMarkingScreenState extends State<CrlaMarkingScreen> {
     }
 
     final t2 = s.task2;
-    final t2Items = t2 == null ? 0 : (d.form.items[t2]?.length ?? 0);
-    final t2Marked = t2 == null ? 0 : s.evidence.part1.where((m) => m.task == t2).length;
+
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       task(CrlaTask.task1, s.task1Score, done: s.task1Done),
       if (s.task1Done) ...[
@@ -216,7 +231,7 @@ class _CrlaMarkingScreenState extends State<CrlaMarkingScreen> {
         if (t2 == null)
           const EmptyNote('No Task 2: the test ends at Task 1.', icon: Icons.flag_outlined)
         else
-          task(t2, s.task2Score, done: t2Marked >= t2Items),
+          task(t2, s.task2Score),
       ],
     ]);
   }
@@ -232,6 +247,16 @@ class _CrlaMarkingScreenState extends State<CrlaMarkingScreen> {
     final words = {for (final w in s.evidence.words) if (w.storyNo == story.storyNo) w.wordIndex: w.kind};
     final answers = {for (final x in s.evidence.answers) if (x.storyNo == story.storyNo) x.questionNo: x.mark};
     final timed = s.timerStatus == TimerStatus.stopped;
+    final editingWordMarks = s.lastWordNeeded && _editingWordMarks;
+    final choosingLastWord = s.lastWordNeeded && !editingWordMarks;
+
+    VoidCallback? wordTap(int index) {
+      if (choosingLastWord) return () => _mark((vm, _) => vm.setLastWordReached(_id, index));
+      if (!editingWordMarks) return () => _mark((vm, _) => vm.toggleWord(_id, index));
+      final kind = words[index];
+      return kind == null ? null : () => _mark((vm, _) => vm.toggleWord(_id, index, kind: kind));
+    }
+
     return SectionCard(
       title: 'Part 2 · ${story.title}',
       icon: Icons.menu_book_outlined,
@@ -258,14 +283,32 @@ class _CrlaMarkingScreenState extends State<CrlaMarkingScreen> {
               Icon(Icons.touch_app_outlined, color: colors.onTertiaryContainer),
               const SizedBox(width: 10),
               Expanded(
-                child: Text('Tap the last word the learner reached',
-                    style: theme.textTheme.titleSmall?.copyWith(color: colors.onTertiaryContainer)),
+                child: Text(
+                  editingWordMarks
+                      ? 'Tap a marked word to remove its mark.'
+                      : 'Tap the last word the learner reached',
+                  style: theme.textTheme.titleSmall?.copyWith(color: colors.onTertiaryContainer),
+                ),
               ),
             ]),
           ),
-        const SizedBox(height: 12),
-        Text('Tap a word for a miscue (again to remove it); hold it for a self-correction.',
-            style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
+        if (s.lastWordNeeded && (words.isNotEmpty || editingWordMarks))
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton(
+              onPressed: () => setState(() => _editingWordMarks = !editingWordMarks),
+              child: Text(editingWordMarks ? 'Choose last word' : 'Remove mistaken marks'),
+            ),
+          ),
+        if (!s.lastWordNeeded) ...[
+          const SizedBox(height: 12),
+          Text(
+            s.timerStatus == TimerStatus.none
+                ? 'Start the timer before marking words.'
+                : 'Tap a word to mark or remove a miscue. Hold it for a self-correction.',
+            style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+          ),
+        ],
         const SizedBox(height: 8),
         Wrap(spacing: 6, runSpacing: 6, children: [
           for (var i = 0; i < story.words.length; i++)
@@ -273,10 +316,10 @@ class _CrlaMarkingScreenState extends State<CrlaMarkingScreen> {
               word: story.words[i],
               kind: words[i],
               afterLast: s.lastWordReached != null && i > s.lastWordReached!,
-              onTap: () => s.lastWordNeeded
-                  ? _mark((vm, _) => vm.setLastWordReached(_id, i))
-                  : _mark((vm, _) => vm.toggleWord(_id, i)),
-              onLongPress: () => _mark((vm, _) => vm.toggleWord(_id, i, kind: CrlaWordMarkKind.selfCorrected)),
+              onTap: wordTap(i),
+              onLongPress: s.lastWordNeeded
+                  ? null
+                  : () => _mark((vm, _) => vm.toggleWord(_id, i, kind: CrlaWordMarkKind.selfCorrected)),
             ),
         ]),
         const SizedBox(height: 12),
@@ -345,18 +388,37 @@ class _ItemRow extends StatelessWidget {
           selected: mark == m,
           onSelected: (_) => onTap(mark, m),
         );
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        SizedBox(
-          width: 150,
-          child: Text('${item.itemNo}. ${item.text}${item.answerKey == null ? '' : ' (${item.answerKey})'}',
-              style: theme.textTheme.bodyLarge),
-        ),
-        choice(_ItemMark.right, 'Right', 'right'),
-        choice(_ItemMark.wrong, 'Wrong', 'wrong'),
-        choice(_ItemMark.self, 'Self-corrected', 'self'),
-      ]),
+    final prompt = Text(
+      '${item.itemNo}. ${item.text}${item.answerKey == null ? '' : ' (${item.answerKey})'}',
+      style: theme.textTheme.bodyLarge,
+    );
+    final choices = [
+      choice(_ItemMark.right, 'Right', 'right'),
+      choice(_ItemMark.wrong, 'Wrong', 'wrong'),
+      choice(_ItemMark.self, 'Self-corrected', 'self'),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final narrow = constraints.maxWidth < 420;
+        return Padding(
+          padding: EdgeInsets.symmetric(vertical: narrow ? 8 : 4),
+          child: narrow
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    prompt,
+                    const SizedBox(height: 4),
+                    Wrap(spacing: 6, runSpacing: 4, children: choices),
+                  ],
+                )
+              : Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [SizedBox(width: 150, child: prompt), ...choices],
+                ),
+        );
+      },
     );
   }
 }
@@ -366,8 +428,8 @@ class _StoryWord extends StatelessWidget {
   final String word;
   final CrlaWordMarkKind? kind;
   final bool afterLast;
-  final VoidCallback onTap;
-  final VoidCallback onLongPress;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   const _StoryWord({required this.word, required this.kind, required this.afterLast, required this.onTap, required this.onLongPress});
 
   @override

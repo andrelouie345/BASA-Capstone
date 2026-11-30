@@ -9,9 +9,9 @@ import 'basa_colors.dart';
 
 /// Corner radii, shared by the theme and the screens that draw their own boxes.
 abstract final class BasaRadius {
-  static const double small = 8;
-  static const double medium = 12;
-  static const double large = 16;
+  static const double small = 10;
+  static const double medium = 14;
+  static const double large = 20;
 }
 
 /// The whole theme for [b] with the user's [changes] (name → ARGB).
@@ -36,14 +36,14 @@ ThemeData basaThemeData(Brightness b, [Map<String, int> changes = const {}]) {
       },
     ),
     appBarTheme: AppBarTheme(
-      backgroundColor: scheme.surface,
+      backgroundColor: scheme.surfaceContainerLow,
       foregroundColor: scheme.onSurface,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0.5,
       shadowColor: scheme.shadow.withValues(alpha: 0.25),
       centerTitle: false,
-      titleTextStyle: text.titleLarge?.copyWith(color: scheme.onSurface),
+      titleTextStyle: text.titleLarge?.copyWith(color: scheme.onSurface, fontWeight: FontWeight.w800),
     ),
     cardTheme: CardThemeData(
       color: scheme.surfaceContainerLowest,
@@ -184,8 +184,8 @@ ThemeData basaThemeData(Brightness b, [Map<String, int> changes = const {}]) {
       waitDuration: const Duration(milliseconds: 400),
     ),
     dataTableTheme: DataTableThemeData(
-      headingTextStyle: text.labelLarge?.copyWith(fontWeight: FontWeight.w700, color: scheme.onSurfaceVariant),
-      headingRowColor: WidgetStatePropertyAll(scheme.surfaceContainerLow),
+      headingTextStyle: text.labelLarge?.copyWith(fontWeight: FontWeight.w700, color: scheme.onPrimaryContainer),
+      headingRowColor: WidgetStatePropertyAll(scheme.primaryContainer),
       dividerThickness: 0.6,
     ),
     dividerTheme: DividerThemeData(color: scheme.outlineVariant.withValues(alpha: 0.7), space: 1, thickness: 1),

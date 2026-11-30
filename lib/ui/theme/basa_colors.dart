@@ -8,9 +8,7 @@
 // Theme.of(context).colorScheme.primary. Roles not listed here are derived
 // from `primary` by Flutter (ColorScheme.fromSeed).
 //
-// Look: Electric Calm enterprise SaaS — crisp slate-gray & pure white light
-// surfaces (deep obsidian-slate in dark mode), restrained cobalt blue primary,
-// WCAG AA emerald success, amber attention and crimson error accents.
+// Warm paper, deep teal ink, and a clay accent for reading and assessment.
 import 'package:flutter/material.dart';
 
 /// One colour the user can change.
@@ -35,35 +33,35 @@ class BasaColor {
 
 /// Every colour the user can change, in the order the Colours screen shows them.
 const List<BasaColor> basaColors = [
-  BasaColor('primary', 'Primary', 'main buttons, selected items, links', light: 0xFF2563EB, dark: 0xFF60A5FA),
-  BasaColor('onPrimary', 'Text on primary', 'text and icons on primary', light: 0xFFFFFFFF, dark: 0xFF0A1E42),
+  BasaColor('primary', 'Primary', 'main buttons, selected items, links', light: 0xFF155E52, dark: 0xFF82D7BD),
+  BasaColor('onPrimary', 'Text on primary', 'text and icons on primary', light: 0xFFFFFFFF, dark: 0xFF072D25),
   BasaColor(
     'primaryContainer',
     'Primary container',
     'highlighted cards, selected chips',
-    light: 0xFFE8F0FE,
-    dark: 0xFF1B3358,
+    light: 0xFFD7EEE5,
+    dark: 0xFF19443A,
   ),
   BasaColor(
     'onPrimaryContainer',
     'Text on primary container',
     'text on highlighted cards',
-    light: 0xFF102A63,
-    dark: 0xFFDBEAFE,
+    light: 0xFF123D33,
+    dark: 0xFFD9FAEA,
   ),
-  BasaColor('secondary', 'Accent', 'secondary actions, badges', light: 0xFFB45309, dark: 0xFFFBBF24),
+  BasaColor('secondary', 'Accent', 'secondary actions, badges', light: 0xFF9B4E2D, dark: 0xFFFFBB90),
   BasaColor('onSecondary', 'Text on accent', 'text and icons on the accent', light: 0xFFFFFFFF, dark: 0xFF3B1D00),
-  BasaColor('secondaryContainer', 'Accent container', 'notices, pending items', light: 0xFFFEF3C7, dark: 0xFF422A07),
-  BasaColor('onSecondaryContainer', 'Text on accent container', 'text on notices', light: 0xFF451A03, dark: 0xFFFEF3C7),
+  BasaColor('secondaryContainer', 'Accent container', 'notices, pending items', light: 0xFFF9DDC4, dark: 0xFF44291E),
+  BasaColor('onSecondaryContainer', 'Text on accent container', 'text on notices', light: 0xFF4C2819, dark: 0xFFF9DDC4),
   BasaColor('tertiary', 'Success', 'online, done, ready', light: 0xFF047857, dark: 0xFF34D399),
   BasaColor('onTertiary', 'Text on success', 'text and icons on success', light: 0xFFFFFFFF, dark: 0xFF022C22),
   BasaColor('error', 'Error', 'errors and refusals', light: 0xFFDC2626, dark: 0xFFF87171),
   BasaColor('onError', 'Text on error', 'text and icons on error', light: 0xFFFFFFFF, dark: 0xFF450A0A),
-  BasaColor('surface', 'Background', 'the page behind everything', light: 0xFFF8FAFC, dark: 0xFF0B0F19),
-  BasaColor('onSurface', 'Text', 'normal text and icons', light: 0xFF0F172A, dark: 0xFFF1F5F9),
-  BasaColor('onSurfaceVariant', 'Muted text', 'labels, hints, secondary text', light: 0xFF475569, dark: 0xFF94A3B8),
-  BasaColor('surfaceContainer', 'Card', 'cards, fields, menus', light: 0xFFF1F5F9, dark: 0xFF131A29),
-  BasaColor('outline', 'Border', 'borders and dividers', light: 0xFFCBD5E1, dark: 0xFF334155),
+  BasaColor('surface', 'Background', 'the page behind everything', light: 0xFFF6F3EB, dark: 0xFF101A18),
+  BasaColor('onSurface', 'Text', 'normal text and icons', light: 0xFF162F29, dark: 0xFFE8F3EC),
+  BasaColor('onSurfaceVariant', 'Muted text', 'labels, hints, secondary text', light: 0xFF4D625B, dark: 0xFFACBDB3),
+  BasaColor('surfaceContainer', 'Card', 'cards, fields, menus', light: 0xFFEEEAE0, dark: 0xFF202F29),
+  BasaColor('outline', 'Border', 'borders and dividers', light: 0xFFD2D6CA, dark: 0xFF496057),
 ];
 
 /// Default value of [name] in [b]; null when the app has no such colour.

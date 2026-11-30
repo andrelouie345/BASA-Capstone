@@ -80,7 +80,7 @@ void main() {
     await show(tester, vms);
     expect(find.text('Plain card'), findsOneWidget);
     expect(find.text('Super card'), findsNWidgets(2));
-    expect(find.text('SUPER ONLY GROUP'), findsOneWidget);
+    expect(find.text('Super only group'), findsOneWidget);
     await tester.binding.setSurfaceSize(null);
   });
 
@@ -90,7 +90,7 @@ void main() {
     await show(tester, vms);
     expect(find.text('Plain card'), findsOneWidget);
     expect(find.text('Super card'), findsNothing);
-    expect(find.text('SUPER ONLY GROUP'), findsNothing);
+    expect(find.text('Super only group'), findsNothing);
     await tester.binding.setSurfaceSize(null);
   });
 

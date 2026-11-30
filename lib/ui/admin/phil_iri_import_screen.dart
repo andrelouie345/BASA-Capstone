@@ -78,20 +78,32 @@ class _PhilIriImportScreenState extends State<PhilIriImportScreen> {
     _picks.clear();
     _dates.clear();
     _candidates.clear();
+    _query = '';
+    _show = PreviewShow.all;
   }
 
   PhilIriImportChoices get _choices => PhilIriImportChoices(sheets: {..._sheets}, picks: {..._picks}, dates: {..._dates});
+
+  String get _filePath => _path.text.trim();
 
   String get _fileName => _path.text.trim().split(RegExp(r'[\\/]')).last;
 
   /// Reads the file (again when its path changed) and previews it.
   Future<void> _runPreview({bool reread = false}) async {
-    final path = _path.text.trim();
+    if (_busy) return;
+    final path = _filePath;
     final section = _section;
     if (path.isEmpty) return showNote(context, 'Give the file.');
     if (_scoresheet && section == null) return showNote(context, 'Pick a section first.');
     final vm = _vm;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      if (reread) {
+        _preview = null;
+        _query = '';
+        _show = PreviewShow.all;
+      }
+    });
     final p = await runAction(context, () async {
       if (reread || _bytes == null || _previewedPath != path) {
         final bytes = await File(path).readAsBytes();
@@ -130,7 +142,7 @@ class _PhilIriImportScreenState extends State<PhilIriImportScreen> {
   Future<void> _import() async {
     final p = _preview;
     final bytes = _bytes;
-    if (p == null || bytes == null) return;
+    if (_busy || p == null || bytes == null || _previewedPath != _filePath) return;
     final section = _section;
     final vm = _vm;
     setState(() => _busy = true);
@@ -265,7 +277,7 @@ class _PhilIriImportScreenState extends State<PhilIriImportScreen> {
   Widget _fileCard() {
     final theme = Theme.of(context);
     return SectionCard(
-      title: 'File',
+      title: 'Choose a file',
       icon: Icons.upload_file_outlined,
       children: [
         Wrap(spacing: 8, runSpacing: 8, children: [
@@ -293,10 +305,14 @@ class _PhilIriImportScreenState extends State<PhilIriImportScreen> {
             SectionPicker(
               value: _section,
               pickFirst: true,
-              onChanged: (s) => setState(() {
-                _section = s;
-                _clear();
-              }),
+              onChanged: (s) {
+                if (_busy || s?.id == _section?.id) return;
+                setState(() {
+                  _section = s;
+                  _templatePath = null;
+                  _clear();
+                });
+              },
               where: (s) => (int.tryParse(s.gradeLevel) ?? 0) >= 4,
             ),
             OutlinedButton.icon(
@@ -315,6 +331,10 @@ class _PhilIriImportScreenState extends State<PhilIriImportScreen> {
         TextField(
           key: const Key('philIriImport.path'),
           controller: _path,
+          readOnly: _busy,
+          onChanged: (_) => setState(() {
+            if (_previewedPath != null && _previewedPath != _filePath) _clear();
+          }),
           decoration: InputDecoration(
             labelText: _scoresheet ? 'Filled scoresheet file (.xlsx)' : 'VNHS ARAL workbook (.xlsx)',
             hintText: r'e.g. C:\Users\me\Downloads\file.xlsx',
@@ -326,9 +346,11 @@ class _PhilIriImportScreenState extends State<PhilIriImportScreen> {
           alignment: Alignment.centerRight,
           child: OutlinedButton.icon(
             key: const Key('philIriImport.preview'),
-            onPressed: _busy ? null : () => _runPreview(reread: true),
+            onPressed: _busy || _filePath.isEmpty || (_scoresheet && _section == null)
+                ? null
+                : () => _runPreview(reread: true),
             icon: const Icon(Icons.visibility_outlined),
-            label: const Text('Preview'),
+            label: const Text('Preview file'),
           ),
         ),
       ],
@@ -397,9 +419,10 @@ class _PhilIriImportScreenState extends State<PhilIriImportScreen> {
       if (problems.isNotEmpty) UnreadableCard(problems: problems),
       if (!_scoresheet) _datesCard(p),
       SectionCard(
-        title: 'Import',
+        title: 'Review and import',
         icon: Icons.download_done,
         children: [
+          InfoRow('Previewed file', _fileName),
           Text(
             'Upload size: ${_kb(bytes - p.unsentBytes)} to import + ${_kb(p.unsentBytes)} not sent yet, '
             'of ${_kb(_vm.maxUploadBytes)} in one upload.',

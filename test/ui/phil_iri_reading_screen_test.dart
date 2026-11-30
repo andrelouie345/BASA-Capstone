@@ -95,7 +95,13 @@ void main() {
         expect(find.descendant(of: find.byType(BottomSheet), matching: find.text(t.label)), findsOneWidget);
       }
       expect(find.text('Self-corrected (recorded, not counted)'), findsOneWidget);
-      expect(find.text('Done'), findsOneWidget);
+      expect(find.text('Choose a miscue type'), findsOneWidget);
+      final done = find.widgetWithText(FilledButton, 'Done');
+      expect(tester.widget<FilledButton>(done).onPressed, isNull);
+      expect(tester.widgetList<ChoiceChip>(find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(ChoiceChip),
+      )).where((chip) => chip.selected), isEmpty);
     });
 
     testWidgets('pick and done saves', (tester) async {
@@ -135,6 +141,44 @@ void main() {
       expect(m!.single.type, PhilIriMiscueType.substitution);
     });
 
+    testWidgets('cancel discards an edit on a narrow phone', (tester) async {
+      final r = (await tester.runAsync(_reading))!;
+      await tester.runAsync(() => _t.philIriVm.markMiscue(
+        readingId: r.reading,
+        wordIndex: 1,
+        type: PhilIriMiscueType.substitution,
+      ));
+      await tester.runAsync(() async {
+        await _t.philIriVm.startTimer(r.reading, at: DateTime.now().subtract(const Duration(seconds: 15)));
+        await _t.philIriVm.pauseTimer(r.reading);
+      });
+      await _open(tester, r);
+      await tester.binding.setSurfaceSize(const Size(320, 700));
+      await _settle(tester);
+      expect(tester.takeException(), isNull, reason: 'the timed reading fits before opening the drawer');
+      await _tapWord(tester, 'boat');
+
+      final drawer = find.byType(BottomSheet);
+      Finder typeChip(PhilIriMiscueType type) => find.descendant(
+        of: drawer,
+        matching: find.widgetWithText(ChoiceChip, type.label),
+      );
+      expect(tester.widget<ChoiceChip>(typeChip(PhilIriMiscueType.substitution)).selected, isTrue);
+      await tester.tap(typeChip(PhilIriMiscueType.insertion));
+      await tester.pump();
+      expect(find.text('This records the added word before “boat”.'), findsOneWidget);
+
+      final cancel = find.widgetWithText(TextButton, 'Cancel');
+      await tester.ensureVisible(cancel);
+      await tester.pump();
+      await tester.tap(cancel);
+      await _settle(tester);
+      expect(drawer, findsNothing);
+      final marks = (await tester.runAsync(() => _t.philIriVm.miscues(r.reading)))!;
+      expect(marks.single.type, PhilIriMiscueType.substitution);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('remove', (tester) async {
       final r = (await tester.runAsync(_reading))!;
       await tester.runAsync(() =>
@@ -163,6 +207,7 @@ void main() {
     testWidgets('not timed yet', (tester) async {
       await _open(tester, (await tester.runAsync(_reading))!);
       expect(find.text('00:00'), findsOneWidget);
+      expect(find.text('Ready to time'), findsOneWidget);
       expect(button('Start'), findsOneWidget);
       expect(find.text('Enter the time'), findsOneWidget);
     });
@@ -174,6 +219,7 @@ void main() {
       expect(button('Stop'), findsOneWidget);
       expect(find.text('Enter the time'), findsNothing);
       expect(find.text('Timed in BASA'), findsOneWidget);
+      expect(find.text('Timing'), findsOneWidget);
     });
 
     testWidgets('one minute has no Stop', (tester) async {
@@ -181,6 +227,7 @@ void main() {
       await tap(tester, 'Start');
       expect(button('Pause'), findsOneWidget);
       expect(button('Stop'), findsNothing);
+      expect(find.text('Stops automatically at 01:00'), findsOneWidget);
     });
 
     testWidgets('pause and resume', (tester) async {
@@ -188,6 +235,7 @@ void main() {
       await tap(tester, 'Start');
       await tap(tester, 'Pause');
       expect(button('Resume'), findsOneWidget);
+      expect(find.text('Paused'), findsOneWidget);
       expect(button('Stop'), findsOneWidget);
       await tap(tester, 'Resume');
       expect(button('Pause'), findsOneWidget);
@@ -199,6 +247,7 @@ void main() {
       await _open(tester, r);
       await tap(tester, 'Stop');
       expect(button('Restart'), findsOneWidget);
+      expect(find.text('Stopped'), findsOneWidget);
       final rows = await tester.runAsync(() => _t.philIriVm.readings(r.session));
       expect(rows!.single.readingSeconds, inInclusiveRange(39, 45));
     });
@@ -217,6 +266,7 @@ void main() {
       await _settle(tester);
       expect(button('Start'), findsOneWidget);
       expect(find.text('00:00'), findsOneWidget);
+      expect(find.text('Ready to time'), findsOneWidget);
     });
 
     testWidgets('reopen a running reading', (tester) async {
@@ -232,6 +282,8 @@ void main() {
       await tester.runAsync(() => _t.philIriVm.startTimer(r.reading, at: DateTime.now().subtract(const Duration(seconds: 70))));
       await _open(tester, r);
       expect(find.text('Tap the last word the learner read'), findsOneWidget);
+      expect(find.text('01:00'), findsOneWidget);
+      expect(find.text('Time limit reached'), findsOneWidget);
       await _tapWord(tester, 'shore');
       expect(find.byType(BottomSheet), findsNothing);
       expect(find.text('Tap the last word the learner read'), findsNothing);
@@ -251,6 +303,8 @@ void main() {
     expect(before, greaterThan(0));
     await tester.tap(word);
     await _settle(tester);
+    await tester.tap(find.descendant(of: find.byType(BottomSheet), matching: find.text('Mispronunciation')));
+    await tester.pump();
     await tester.tap(find.text('Done'));
     // No spinner in place of the page while the miscue is saved (no blink).
     for (var i = 0; i < 6; i++) {

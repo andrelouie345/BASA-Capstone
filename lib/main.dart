@@ -16,6 +16,7 @@ import 'core/wiring/wire_shared.dart';
 import 'core/wiring/wire_tutor.dart';
 import 'ui/admin/admin_home_sections.dart';
 import 'ui/admin/admin_scope.dart';
+import 'ui/common/basa_brand.dart';
 
 const _title = 'BASA';
 
@@ -24,7 +25,16 @@ Future <void> main() async{
   // platform over channels, which need the binding. Desktop (FFI) never
   // noticed; without this the phone crashes before runApp (black screen).
   WidgetsFlutterBinding.ensureInitialized();
+  runApp(const BasaStartupLoadingApp(title: _title));
+  try {
+    await _start();
+  } catch (error, stack) {
+    FlutterError.reportError(FlutterErrorDetails(exception: error, stack: stack, library: 'BASA startup'));
+    runApp(const BasaStartupErrorApp(title: _title, message: 'BASA could not open. Close the app and try again.'));
+  }
+}
 
+Future<void> _start() async {
   // FFI on every platform, so every device runs the SQLite that
   // package:sqlite3 bundles (its build hook compiles it into the app), not
   // the phone's system SQLite. Android 10 ships 3.22: its fixed parser stack

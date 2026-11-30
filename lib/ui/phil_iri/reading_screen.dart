@@ -506,6 +506,13 @@ class _TimerBarState extends State<_TimerBar> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final id = widget.readingId;
+    final statusLabel = switch (_s.status) {
+      PhilIriTimerStatus.none => 'Ready to time',
+      PhilIriTimerStatus.running => 'Timing',
+      PhilIriTimerStatus.paused => 'Paused',
+      PhilIriTimerStatus.stopped when widget.oneMinute => 'Time limit reached',
+      PhilIriTimerStatus.stopped => 'Stopped',
+    };
     final buttons = switch (_s.status) {
       PhilIriTimerStatus.none => [
           FilledButton.icon(onPressed: _start, icon: const Icon(Icons.play_arrow), label: const Text('Start')),
@@ -537,6 +544,10 @@ class _TimerBarState extends State<_TimerBar> {
             if (widget.header.isNotEmpty)
               Text(widget.header, style: theme.textTheme.labelMedium?.copyWith(color: colors.onSurfaceVariant)),
             Text(_clock(_s.elapsed), style: theme.textTheme.headlineMedium?.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
+            Text(statusLabel, style: theme.textTheme.labelLarge),
+            if (widget.oneMinute && _s.status != PhilIriTimerStatus.stopped)
+              Text('Stops automatically at 01:00',
+                  style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant)),
             if (_s.events.isNotEmpty)
               Text(_s.timedInBasa ? 'Timed in BASA' : 'Time typed in',
                   style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant)),
@@ -636,7 +647,7 @@ class _MiscueDrawer extends StatefulWidget {
 }
 
 class _MiscueDrawerState extends State<_MiscueDrawer> {
-  late PhilIriMiscueType _type = widget.existing?.type ?? PhilIriMiscueType.mispronunciation;
+  late PhilIriMiscueType? _type = widget.existing?.type;
   late bool _self = widget.existing?.selfCorrected ?? false;
   late final _spoken = TextEditingController(text: widget.existing?.spokenText ?? '');
 
@@ -649,6 +660,7 @@ class _MiscueDrawerState extends State<_MiscueDrawer> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final type = _type;
     return SafeArea(
       child: Padding(
         // Keeps the "said" field above the keyboard.
@@ -660,10 +672,20 @@ class _MiscueDrawerState extends State<_MiscueDrawer> {
             children: [
               Text('“${widget.word}”', style: theme.textTheme.titleLarge),
               const SizedBox(height: 12),
+              Text('Choose a miscue type', style: theme.textTheme.titleSmall),
+              const SizedBox(height: 6),
               Wrap(spacing: 6, runSpacing: 6, children: [
                 for (final t in PhilIriMiscueType.values)
                   ChoiceChip(label: Text(t.label), selected: _type == t, onSelected: (_) => setState(() => _type = t)),
               ]),
+              if (type == PhilIriMiscueType.insertion)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    'This records the added word before “${widget.word}”.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
               const SizedBox(height: 12),
               TextField(controller: _spoken, decoration: const InputDecoration(labelText: 'What the learner said (optional)')),
               CheckboxListTile(
@@ -673,23 +695,37 @@ class _MiscueDrawerState extends State<_MiscueDrawer> {
                 title: const Text('Self-corrected (recorded, not counted)'),
               ),
               const SizedBox(height: 8),
-              Row(children: [
-                if (widget.existing != null)
-                  TextButton.icon(
-                    onPressed: () => Navigator.of(context).pop(const _MiscueChoice(remove: true)),
-                    icon: const Icon(Icons.delete_outline),
-                    label: const Text('Remove miscue'),
+              OverflowBar(
+                alignment: MainAxisAlignment.end,
+                overflowAlignment: OverflowBarAlignment.end,
+                spacing: 8,
+                overflowSpacing: 8,
+                children: [
+                  if (widget.existing != null)
+                    TextButton.icon(
+                      onPressed: () => Navigator.of(context).pop(const _MiscueChoice(remove: true)),
+                      icon: const Icon(Icons.delete_outline),
+                      label: const Text('Remove miscue'),
+                    ),
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('Cancel'),
                   ),
-                const Spacer(),
-                FilledButton(
-                  onPressed: () => Navigator.of(context).pop(_MiscueChoice(
-                    type: _type,
-                    spoken: _spoken.text.trim().isEmpty ? null : _spoken.text.trim(),
-                    selfCorrected: _self,
-                  )),
-                  child: const Text('Done'),
-                ),
-              ]),
+                  FilledButton(
+                    onPressed: type == null
+                        ? null
+                        : () {
+                            final spoken = _spoken.text.trim();
+                            Navigator.of(context).pop(_MiscueChoice(
+                              type: type,
+                              spoken: spoken.isEmpty ? null : spoken,
+                              selfCorrected: _self,
+                            ));
+                          },
+                    child: const Text('Done'),
+                  ),
+                ],
+              ),
             ],
           ),
         ),

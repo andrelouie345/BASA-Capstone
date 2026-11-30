@@ -66,6 +66,7 @@ String _workbook(String name, {Map<String, String> renames = const {}}) {
 
 Future<void> _preview(WidgetTester tester, String path) async {
   await tester.enterText(find.byKey(const Key('philIriImport.path')), path);
+  await tester.pump();
   await tester.tap(find.byKey(const Key('philIriImport.preview')));
   await _settle(tester);
 }
@@ -105,6 +106,30 @@ void main() {
     }
     await seedOfflineOwner(db, userId: '00000000-0000-0000-0000-00000000ad07', email: 'coord@test', role: 'coordinator', schoolId: 1);
     expect(await ctx.authVm.signInOffline(email: 'coord@test', password: 'test-pw'), isNull);
+  });
+
+  testWidgets('changing the path clears the previous workbook preview', (tester) async {
+    await seed(tester);
+    final path = (await tester.runAsync(() async => _workbook('wb_change_path')))!;
+    await _show(tester, const PhilIriImportScreen());
+    final previewButton = find.byKey(const Key('philIriImport.preview'));
+    final pathField = find.byKey(const Key('philIriImport.path'));
+    final importButton = find.byKey(const Key('philIriImport.import'));
+
+    expect(tester.widget<OutlinedButton>(previewButton).onPressed, isNull);
+    await _preview(tester, path);
+    expect(find.text('wb_change_path.xlsx'), findsOneWidget);
+    expect(importButton, findsOneWidget);
+
+    await tester.enterText(pathField, '   ');
+    await tester.pump();
+    expect(importButton, findsNothing);
+    expect(find.text('wb_change_path.xlsx'), findsNothing);
+    expect(tester.widget<OutlinedButton>(previewButton).onPressed, isNull);
+
+    await _preview(tester, path);
+    expect(importButton, findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('workbook: preview, search, needs-a-pick filter, pick, date, import', (tester) async {
