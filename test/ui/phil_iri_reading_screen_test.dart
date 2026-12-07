@@ -87,46 +87,6 @@ void main() {
   });
 
   group('miscue drawer', () {
-    testWidgets('tap opens the drawer', (tester) async {
-      await _open(tester, (await tester.runAsync(_reading))!);
-      await _tapWord(tester, 'boat');
-      expect(find.byType(BottomSheet), findsOneWidget);
-      for (final t in PhilIriMiscueType.values) {
-        expect(find.descendant(of: find.byType(BottomSheet), matching: find.text(t.label)), findsOneWidget);
-      }
-      expect(find.text('Self-corrected (recorded, not counted)'), findsOneWidget);
-      expect(find.text('Choose a miscue type'), findsOneWidget);
-      final done = find.widgetWithText(FilledButton, 'Done');
-      expect(tester.widget<FilledButton>(done).onPressed, isNull);
-      expect(tester.widgetList<ChoiceChip>(find.descendant(
-        of: find.byType(BottomSheet),
-        matching: find.byType(ChoiceChip),
-      )).where((chip) => chip.selected), isEmpty);
-    });
-
-    testWidgets('pick and done saves', (tester) async {
-      final r = (await tester.runAsync(_reading))!;
-      await _open(tester, r);
-      await _tapWord(tester, 'boat');
-      await tester.tap(find.descendant(of: find.byType(BottomSheet), matching: find.text(PhilIriMiscueType.omission.label)));
-      await tester.pump();
-      await tester.tap(find.text('Done'));
-      await _settle(tester);
-      expect(find.byType(BottomSheet), findsNothing);
-      final m = await tester.runAsync(() => _t.philIriVm.miscues(r.reading));
-      expect(m!.map((x) => (x.wordIndex, x.type)), [(1, PhilIriMiscueType.omission)]);
-    });
-
-    testWidgets('outside tap saves nothing', (tester) async {
-      final r = (await tester.runAsync(_reading))!;
-      await _open(tester, r);
-      await _tapWord(tester, 'boat');
-      await tester.tapAt(const Offset(200, 20));
-      await _settle(tester);
-      expect(find.byType(BottomSheet), findsNothing);
-      expect(await tester.runAsync(() => _t.philIriVm.miscues(r.reading)), isEmpty);
-    });
-
     testWidgets('outside tap on a marked word keeps it', (tester) async {
       final r = (await tester.runAsync(_reading))!;
       await tester.runAsync(() =>
@@ -188,6 +148,227 @@ void main() {
       await tester.tap(find.text('Remove miscue'));
       await _settle(tester);
       expect(await tester.runAsync(() => _t.philIriVm.miscues(r.reading)), isEmpty);
+    });
+  });
+
+  // Mark live, choose the types after (spec 2026-12-07-phil-iri-mark-then-classify-design.md).
+  group('held marks', () {
+    Finder row(int wordIndex) => find.byKey(ValueKey('held-$wordIndex'));
+    Finder rowChip(int wordIndex, PhilIriMiscueType t) =>
+        find.descendant(of: row(wordIndex), matching: find.widgetWithText(ChoiceChip, t.label));
+    bool rowSelfCorrected(WidgetTester tester, int wordIndex) =>
+        tester.widget<SwitchListTile>(find.descendant(of: row(wordIndex), matching: find.byType(SwitchListTile))).value;
+    Future<void> tapIn(WidgetTester tester, Finder f) async {
+      await tester.ensureVisible(f);
+      await tester.pump();
+      await tester.tap(f);
+      await _settle(tester);
+    }
+
+    testWidgets('tap marks without a drawer or a save', (tester) async {
+      final r = (await tester.runAsync(_reading))!;
+      await _open(tester, r);
+      await _tapWord(tester, 'boat');
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.text('Choose the miscue types'), findsOneWidget);
+      expect(find.text('Save 1 miscue'), findsOneWidget);
+      expect(tester.widget<ChoiceChip>(rowChip(1, PhilIriMiscueType.mispronunciation)).selected, isTrue);
+      expect(await tester.runAsync(() => _t.philIriVm.miscues(r.reading)), isEmpty);
+    });
+
+    testWidgets('tap again = self-corrected, third tap clears', (tester) async {
+      final r = (await tester.runAsync(_reading))!;
+      await _open(tester, r);
+      await _tapWord(tester, 'boat');
+      expect(rowSelfCorrected(tester, 1), isFalse);
+      await _tapWord(tester, 'boat');
+      expect(rowSelfCorrected(tester, 1), isTrue);
+      await _tapWord(tester, 'boat');
+      expect(row(1), findsNothing);
+      expect(find.text('Choose the miscue types'), findsNothing);
+    });
+
+    testWidgets('save all keeps Mispronunciation by default', (tester) async {
+      final r = (await tester.runAsync(_reading))!;
+      await _open(tester, r);
+      await _tapWord(tester, 'boat');
+      await _tapWord(tester, 'shore');
+      await _tapWord(tester, 'shore');
+      await tapIn(tester, find.text('Save 2 miscues'));
+      final m = (await tester.runAsync(() => _t.philIriVm.miscues(r.reading)))!;
+      expect(m.map((x) => (x.wordIndex, x.type, x.selfCorrected)).toList()..sort((a, b) => a.$1!.compareTo(b.$1!)), [
+        (1, PhilIriMiscueType.mispronunciation, false),
+        (6, PhilIriMiscueType.mispronunciation, true),
+      ]);
+      expect(find.text('Choose the miscue types'), findsNothing);
+    });
+
+    testWidgets('a changed type and said text are saved', (tester) async {
+      final r = (await tester.runAsync(_reading))!;
+      await _open(tester, r);
+      await _tapWord(tester, 'boat');
+      final said = find.descendant(of: row(1), matching: find.byType(TextField));
+      await tester.ensureVisible(said);
+      await tester.enterText(said, 'bot');
+      await tester.pump();
+      await tapIn(tester, rowChip(1, PhilIriMiscueType.substitution));
+      expect(find.descendant(of: row(1), matching: find.text('bot')), findsOneWidget, reason: 'a rebuild keeps the said text');
+      expect(tester.widget<ChoiceChip>(rowChip(1, PhilIriMiscueType.substitution)).selected, isTrue);
+      await tapIn(tester, find.text('Save 1 miscue'));
+      final m = (await tester.runAsync(() => _t.philIriVm.miscues(r.reading)))!;
+      expect(m.map((x) => (x.wordIndex, x.type, x.spokenText)), [(1, PhilIriMiscueType.substitution, 'bot')]);
+    });
+
+    testWidgets('a saved word still opens the drawer while marks are held', (tester) async {
+      final r = (await tester.runAsync(_reading))!;
+      await tester.runAsync(() =>
+          _t.philIriVm.markMiscue(readingId: r.reading, wordIndex: 1, type: PhilIriMiscueType.substitution));
+      await _open(tester, r);
+      await _tapWord(tester, 'shore');
+      await _tapWord(tester, 'boat');
+      expect(find.byType(BottomSheet), findsOneWidget);
+      await tester.tap(find.descendant(of: find.byType(BottomSheet), matching: find.text(PhilIriMiscueType.omission.label)));
+      await tester.pump();
+      await tester.tap(find.text('Done'));
+      await _settle(tester);
+      final m = (await tester.runAsync(() => _t.philIriVm.miscues(r.reading)))!;
+      expect(m.map((x) => (x.wordIndex, x.type)), [(1, PhilIriMiscueType.omission)]);
+      expect(find.text('Save 1 miscue'), findsOneWidget, reason: 'the reload keeps the held mark');
+    });
+
+    testWidgets('back with held marks asks; cancel keeps them', (tester) async {
+      final r = (await tester.runAsync(_reading))!;
+      await tester.binding.setSurfaceSize(const Size(400, 860));
+      await tester.pumpWidget(BasaScope(
+        vms: _vms,
+        child: MaterialApp(
+          theme: basaThemeData(Brightness.light),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: TextButton(
+                  onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                    builder: (_) => PhilIriReadingScreen(assessmentId: r.session, readingId: r.reading),
+                  )),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open'));
+      await _settle(tester);
+      await _tapWord(tester, 'boat');
+      await tester.pageBack();
+      await _settle(tester);
+      expect(find.text('Discard 1 marked word?'), findsOneWidget);
+      expect(find.text('They are not saved yet.'), findsOneWidget);
+      await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Cancel')));
+      await _settle(tester);
+      expect(find.text('Save 1 miscue'), findsOneWidget);
+      await tester.pageBack();
+      await _settle(tester);
+      await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Discard')));
+      await _settle(tester);
+      expect(find.byType(PhilIriReadingScreen), findsNothing);
+      expect(await tester.runAsync(() => _t.philIriVm.miscues(r.reading)), isEmpty);
+    });
+
+    // Final review I1: a tap during the save must not change or re-add a mark.
+    testWidgets('word taps are ignored while saving', (tester) async {
+      final r = (await tester.runAsync(_reading))!;
+      await _open(tester, r);
+      await _tapWord(tester, 'boat');
+      final save = find.text('Save 1 miscue');
+      await tester.ensureVisible(save);
+      await tester.pump();
+      await tester.tap(save);
+      await tester.pump(); // saving: the write has not finished yet
+      // While saving, the passage words don't take taps.
+      final boatWell = find.ancestor(of: find.text('boat').first, matching: find.byType(InkWell)).first;
+      expect(tester.widget<InkWell>(boatWell).onTap, isNull);
+      await _settle(tester);
+      final m = (await tester.runAsync(() => _t.philIriVm.miscues(r.reading)))!;
+      expect(m.map((x) => (x.wordIndex, x.selfCorrected)), [(1, false)]);
+      expect(find.text('Choose the miscue types'), findsNothing);
+    });
+
+    // Final review I2: Back during the save does not offer to discard marks being saved.
+    testWidgets('back while saving does not ask to discard', (tester) async {
+      final r = (await tester.runAsync(_reading))!;
+      await tester.binding.setSurfaceSize(const Size(400, 860));
+      await tester.pumpWidget(BasaScope(
+        vms: _vms,
+        child: MaterialApp(
+          theme: basaThemeData(Brightness.light),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: TextButton(
+                  onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                    builder: (_) => PhilIriReadingScreen(assessmentId: r.session, readingId: r.reading),
+                  )),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open'));
+      await _settle(tester);
+      await _tapWord(tester, 'boat');
+      final save = find.text('Save 1 miscue');
+      await tester.ensureVisible(save);
+      await tester.pump();
+      await tester.tap(save);
+      await tester.pump();
+      await tester.pageBack();
+      await tester.pump();
+      expect(find.byType(AlertDialog), findsNothing);
+      await _settle(tester);
+      final m = (await tester.runAsync(() => _t.philIriVm.miscues(r.reading)))!;
+      expect(m.map((x) => x.wordIndex), [1]);
+    });
+
+    testWidgets('a failed save keeps the marks', (tester) async {
+      final r = (await tester.runAsync(_reading))!;
+      await _open(tester, r);
+      await _tapWord(tester, 'boat');
+      await _tapWord(tester, 'shore');
+      // Finalized meanwhile (e.g. by the coordinator): markMiscue refuses. The
+      // local trigger only finalizes a completed session, hence two steps.
+      await tester.runAsync(() async {
+        for (final status in ['completed', 'finalized']) {
+          await _ctx.localDb.update('phil_iri_assessments', {
+            'status': status,
+            if (status == 'finalized') 'finalized_at': DateTime.now().toIso8601String(),
+            if (status == 'finalized') 'thresholds_snapshot': '{}',
+          }, where: 'id = ?', whereArgs: [r.session]);
+        }
+      });
+      await tapIn(tester, find.text('Save 2 miscues'));
+      expect(await tester.runAsync(() => _t.philIriVm.miscues(r.reading)), isEmpty);
+      expect(find.byType(SnackBar), findsWidgets);
+      expect(find.text('Save 2 miscues'), findsOneWidget);
+    });
+
+    testWidgets('one minute: marks past the last word are pointed out', (tester) async {
+      final r = (await tester.runAsync(() => _reading(method: PhilIriReadingMethod.oneMinute)))!;
+      await tester.runAsync(() => _t.philIriVm.startTimer(r.reading, at: DateTime.now().subtract(const Duration(seconds: 70))));
+      await _open(tester, r);
+      await _tapWord(tester, 'shore'); // the last word read: words read = 7
+      expect(find.text('Tap the last word the learner read'), findsNothing);
+      await _tapWord(tester, 'boat');
+      await _tapWord(tester, 'nets');
+      await tapIn(tester, find.text('Save 2 miscues'));
+      expect(find.text('1 marked word comes after the last word read'), findsOneWidget);
+      await tester.tap(find.text('Remove them'));
+      await _settle(tester);
+      final m = (await tester.runAsync(() => _t.philIriVm.miscues(r.reading)))!;
+      expect(m.map((x) => (x.wordIndex, x.type)), [(1, PhilIriMiscueType.mispronunciation)]);
+      expect(find.text('Choose the miscue types'), findsNothing);
     });
   });
 
@@ -303,9 +484,13 @@ void main() {
     expect(before, greaterThan(0));
     await tester.tap(word);
     await _settle(tester);
-    await tester.tap(find.descendant(of: find.byType(BottomSheet), matching: find.text('Mispronunciation')));
+    // Saving must not move the page: compare with where it is when Save is tapped.
+    final save = find.text('Save 1 miscue');
+    expect(save, findsOneWidget);
+    await tester.ensureVisible(save);
     await tester.pump();
-    await tester.tap(find.text('Done'));
+    final at = tester.state<ScrollableState>(find.ancestor(of: word, matching: find.byType(Scrollable)).first).position.pixels;
+    await tester.tap(save);
     // No spinner in place of the page while the miscue is saved (no blink).
     for (var i = 0; i < 6; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
@@ -313,8 +498,15 @@ void main() {
       expect(find.byType(LoadingNote), findsNothing);
     }
     await _settle(tester);
-    expect(tester.state<ScrollableState>(find.ancestor(of: find.text('nets'), matching: find.byType(Scrollable)).first).position.pixels,
-        before);
+    // The held list goes away, so the page gets shorter and Flutter may pull
+    // the offset up; what must not happen is a reload back to the top. The
+    // marked word stays on screen.
+    final after = tester.state<ScrollableState>(find.ancestor(of: find.text('nets'), matching: find.byType(Scrollable)).first).position;
+    expect(after.pixels, greaterThan(0));
+    expect(after.pixels, lessThanOrEqualTo(at));
+    final nets = tester.getRect(find.text('nets').first);
+    expect(nets.top, greaterThanOrEqualTo(0));
+    expect(nets.bottom, lessThanOrEqualTo(860));
   });
 
   // Final review I2: Start on a reading timed on paper asks before it replaces the typed time.

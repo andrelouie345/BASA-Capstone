@@ -15,6 +15,7 @@ import '../../core/models/phil_iri_timer_event.dart';
 import '../../core/models/phil_iri_types.dart';
 import '../../viewmodels/phil_iri_viewmodel.dart';
 import '../common/screen_kit.dart';
+import 'held_miscues.dart';
 import 'session_screen.dart';
 
 class PhilIriReadingScreen extends StatefulWidget {
@@ -51,6 +52,76 @@ class _ReadingData {
 class _PhilIriReadingScreenState extends State<PhilIriReadingScreen> {
   int _reload = 0;
   void _again() => setState(() => _reload++);
+
+  /// Words marked during the reading, not saved yet (key = word index).
+  /// Lives here, not in the loaded data, so a reload never clears it.
+  final _held = <int, HeldMiscue>{};
+  bool _saving = false;
+
+  void _tapHeld(int index) => setState(() {
+        final next = cycleHeldMiscue(_held[index], index);
+        if (next == null) {
+          _held.remove(index);
+        } else {
+          _held[index] = next;
+        }
+      });
+
+  /// Saves every held mark with its type, in passage order; a mark whose
+  /// save fails stays held (runAction shows why). One reload at the end.
+  Future<void> _saveHeld(List<String> words, int? wordsRead) async {
+    // One save at a time; while it runs, words and Back are inert (final review I1/I2).
+    if (_saving) return;
+    setState(() => _saving = true);
+    final vm = vmsOf(context).philIri;
+    // One minute: marks after the last word read are pointed out first.
+    if (wordsRead != null) {
+      final past = _held.keys.where((i) => i >= wordsRead).toList();
+      if (past.isNotEmpty) {
+        final n = past.length;
+        final choice = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(n == 1 ? '1 marked word comes after the last word read' : '$n marked words come after the last word read'),
+            content: Text(past.map((i) => '“${i < words.length ? words[i] : '?'}”').join(', ')),
+            actions: [
+              TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Save anyway')),
+              FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Remove them')),
+            ],
+          ),
+        );
+        if (!mounted) return;
+        if (choice == null) {
+          setState(() => _saving = false);
+          return;
+        }
+        if (choice) setState(() => past.forEach(_held.remove));
+        if (_held.isEmpty) {
+          setState(() => _saving = false);
+          return;
+        }
+      }
+    }
+    final marks = _held.values.toList()..sort((a, b) => a.wordIndex.compareTo(b.wordIndex));
+    for (final m in marks) {
+      if (!mounted) return;
+      final saved = await runAction(
+        context,
+        () => vm.markMiscue(
+          readingId: widget.readingId,
+          wordIndex: m.wordIndex,
+          type: m.type,
+          spokenText: m.spoken.trim().isEmpty ? null : m.spoken.trim(),
+          selfCorrected: m.selfCorrected,
+        ),
+        where: 'PhilIriReading',
+      );
+      if (saved != null) _held.remove(m.wordIndex);
+    }
+    if (!mounted) return;
+    setState(() => _saving = false);
+    _again();
+  }
 
   Future<void> _timing(PhilIriReading r) async {
     final oneMinute = r.method == PhilIriReadingMethod.oneMinute;
@@ -139,8 +210,33 @@ class _PhilIriReadingScreenState extends State<PhilIriReadingScreen> {
     if (await runStep(context, () => vm.deleteReading(widget.readingId), done: 'Reading deleted.', where: 'PhilIriReading')) nav.pop();
   }
 
+  /// Back with marks not saved: ask before they are thrown away.
+  Future<void> _leave(bool didPop) async {
+    if (didPop || _held.isEmpty || _saving) return; // saving: the pop waits for it
+    final n = _held.length;
+    final nav = Navigator.of(context);
+    if (!await confirm(context,
+        title: n == 1 ? 'Discard 1 marked word?' : 'Discard $n marked words?',
+        body: 'They are not saved yet.',
+        action: 'Discard',
+        destructive: true)) {
+      return;
+    }
+    if (!mounted) return;
+    setState(_held.clear);
+    nav.pop();
+  }
+
   @override
   Widget build(BuildContext context) {
+    return PopScope(
+      canPop: _held.isEmpty,
+      onPopInvokedWithResult: (didPop, _) => _leave(didPop),
+      child: _page(context),
+    );
+  }
+
+  Widget _page(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Reading'),
@@ -322,7 +418,18 @@ class _PhilIriReadingScreenState extends State<PhilIriReadingScreen> {
                       runSpacing: 6,
                       children: [
                         for (var i = 0; i < words.length; i++)
-                          _WordTarget(word: words[i], miscue: byWord[i], onTap: () => d.timer?.minuteEndNeeded == true ? _minuteEnd(i) : _word(i, words[i], byWord[i])),
+                          _WordTarget(
+                            word: words[i],
+                            miscue: byWord[i],
+                            held: _held[i],
+                            // Last word of a one-minute reading; a saved miscue opens the drawer;
+                            // any other word is marked live (no drawer, no save).
+                            onTap: _saving ? null : () => d.timer?.minuteEndNeeded == true
+                                ? _minuteEnd(i)
+                                : byWord[i] != null
+                                    ? _word(i, words[i], byWord[i])
+                                    : _tapHeld(i),
+                          ),
                       ],
                     ),
                     if (d.miscues.isNotEmpty) ...[
@@ -345,6 +452,15 @@ class _PhilIriReadingScreenState extends State<PhilIriReadingScreen> {
                         ),
                     ],
                   ],
+                );
+          final held = !r.method.isOral || _held.isEmpty
+              ? null
+              : HeldMiscuesCard(
+                  marks: _held.values.toList(),
+                  words: words,
+                  saving: _saving,
+                  onChanged: () => setState(() {}),
+                  onSave: () => _saveHeld(words, oneMinute ? r.wordsRead : null),
                 );
           final observations = SectionCard(
             title: 'Observations',
@@ -388,14 +504,14 @@ class _PhilIriReadingScreenState extends State<PhilIriReadingScreen> {
                 maxWidth: 1280,
                 children: [
                   Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Expanded(flex: 3, child: column([summary, result, noResult, miscues])),
+                    Expanded(flex: 3, child: column([summary, result, noResult, miscues, held])),
                     const SizedBox(width: 16),
                     Expanded(flex: 2, child: column([observations, comprehension])),
                   ]),
                 ],
               );
             }
-            return PageBody(children: [summary, ?result, ?noResult, ?miscues, observations, ?comprehension]);
+            return PageBody(children: [summary, ?result, ?noResult, ?miscues, ?held, observations, ?comprehension]);
           });
         },
       ),
@@ -563,22 +679,29 @@ class _TimerBarState extends State<_TimerBar> {
 class _WordTarget extends StatelessWidget {
   final String word;
   final PhilIriMiscue? miscue;
-  final VoidCallback onTap;
-  const _WordTarget({required this.word, required this.miscue, required this.onTap});
+  /// Marked during the reading, not saved yet.
+  final HeldMiscue? held;
+  final VoidCallback? onTap;
+  const _WordTarget({required this.word, required this.miscue, this.held, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final m = miscue;
-    final (bg, fg, border) = m == null
+    final h = held;
+    final marked = m != null || h != null;
+    final selfCorrected = m?.selfCorrected ?? h?.selfCorrected ?? false;
+    final (bg, fg, border) = !marked
         ? (colors.surfaceContainerLowest, colors.onSurface, colors.outlineVariant)
-        : m.selfCorrected
+        : selfCorrected
         ? (colors.tertiaryContainer, colors.onTertiaryContainer, colors.tertiary)
         : (colors.errorContainer, colors.onErrorContainer, colors.error);
+    // Not saved yet: a thick primary outline (the legend says what it means).
+    final side = h != null ? BorderSide(color: colors.primary, width: 3) : BorderSide(color: border);
     final target = Material(
         color: bg,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: border)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: side),
         child: InkWell(
           onTap: onTap,
           borderRadius: BorderRadius.circular(10),
@@ -591,8 +714,8 @@ class _WordTarget extends StatelessWidget {
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodyLarge?.copyWith(
                   color: fg,
-                  fontWeight: m == null ? null : FontWeight.w600,
-                  decoration: m != null && !m.selfCorrected ? TextDecoration.lineThrough : null,
+                  fontWeight: marked ? FontWeight.w600 : null,
+                  decoration: marked && !selfCorrected ? TextDecoration.lineThrough : null,
                   decorationColor: fg,
                 ),
               ),
@@ -619,12 +742,13 @@ class _Legend extends StatelessWidget {
         decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(4), border: Border.all(color: border)),
       ),
       const SizedBox(width: 6),
-      Text(label, style: theme.textTheme.labelMedium?.copyWith(color: colors.onSurfaceVariant)),
+      Flexible(child: Text(label, style: theme.textTheme.labelMedium?.copyWith(color: colors.onSurfaceVariant))),
     ]);
     return Wrap(spacing: 16, runSpacing: 8, children: [
       item('Not marked', colors.surfaceContainerLowest, colors.outlineVariant),
       item('Miscue (counted)', colors.errorContainer, colors.error),
       item('Self-corrected', colors.tertiaryContainer, colors.tertiary),
+      item('Marked, not saved yet', colors.surfaceContainerLowest, colors.primary),
     ]);
   }
 }

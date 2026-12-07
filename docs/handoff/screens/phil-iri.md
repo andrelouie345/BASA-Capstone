@@ -42,21 +42,27 @@ Purpose: the tutor times the reading in BASA and taps miscues on the passage whi
 printed copy (the tutor keeps the screen). Every timer tap is kept as the reading's timing log (evidence the reading was
 given live); BASA works out the seconds from it.
 
-Layout (owner): mobile first; tap a word and a drawer slides up from the bottom with the miscue types.
+Layout (owner): mobile first. **Mark live, choose the types after** (2026-12-07, reading coordinator; spec
+`docs/superpowers/specs/2026-12-07-phil-iri-mark-then-classify-design.md`): during the reading a tap on a word only
+marks it (tap again = self-corrected, a third tap clears it), with no drawer and no save, so the tutor keeps pace with
+the learner. The marked words are held on the screen until saved.
 ```
 +-------------------------------+
 | Grade 7 . MOSY #1 . 02:14  ||  |  timer, Pause/Resume, Stop
 | The [boat] drifted slowly     |
 | toward the shore while the    |  passage as tappable words;
-| fishermen ~~pulled~~ their    |  marked words highlighted
+| fishermen ~~pulled~~ their    |  marked words highlighted (thick outline = not saved yet)
 +-------------------------------+
-|  "pulled"                     |  drawer on tap
-|  Mispronunciation  Omission   |  types from PhilIriMiscueType.values
-|  Substitution  Insertion ...  |
-|  [ ] Self-corrected  Said: __ |
-|  Remove miscue        Done    |
+| Choose the miscue types       |  shown while marks are held
+| Saved as Mispronunciation ... |
+| [ Save 2 miscues ]            |  one tap saves all (going over the list is optional)
+| "boat"  (Mispronunciation) .. |  types from PhilIriMiscueType.values,
+|   Self-corrected [on]  Said __|  Mispronunciation preselected
 +-------------------------------+
 ```
+A word with a saved miscue opens the miscue drawer on tap (change the type, self-corrected, what was said, Remove
+miscue). Leaving the screen with held marks asks "Discard N marked words?". In a one-minute reading, marks after the
+last word read are pointed out on Save (Remove them / Save anyway).
 Calls (`PhilIriViewModel`; each returns `PhilIriTimerState` from `core/models/phil_iri_timer_event.dart`):
 - `startTimer(readingId)`, `pauseTimer(readingId)`, `resumeTimer(readingId)`, `stopTimer(readingId)` (whole text /
   silent: saves the reading time), `resetTimer(readingId)` (Restart: ask "Time this reading again? The first timing
@@ -68,14 +74,15 @@ Calls (`PhilIriViewModel`; each returns `PhilIriTimerState` from `core/models/ph
 - One minute: the timer stops by itself at 60 s of reading (`timer` adds the stop when it is due; don't offer Stop).
   When `minuteEndNeeded`, ask "Tap the last word the learner read" and call `setMinuteEnd(readingId, wordIndex)`
   (`wordIndex` = position in `PhilIriPassage.words`, 0 = the first word).
-- Miscues as before: `markMiscue(readingId:, wordIndex:, type:, spokenText:, selfCorrected:)`; an insertion goes
-  BEFORE the tapped word; tapping a marked word opens the same drawer (`updateMiscue` / `removeMiscue`).
+- Miscues: Save calls `markMiscue(readingId:, wordIndex:, type:, spokenText:, selfCorrected:)` once per held word, in
+  passage order (a refused one stays held, its error shown); an insertion goes BEFORE the tapped word; tapping a saved
+  miscue opens the drawer (`updateMiscue` / `removeMiscue`).
 Errors (show `ViewModelException.message` as is): "The timer is already stopped.", "This time is earlier than the
 timer's last tap; check the device clock.", "This reading is timed in BASA; restart the timer to time it again." (the
 typed time field is refused once timed), "Stop the reading timer before completing the session.", "The one-minute
 timer stops by itself at 60 seconds.".
 Typed timing (`saveTiming`) stays for readings without a timer (schools that test on paper).
-Built 2026-11-28 in `lib/ui/phil_iri/reading_screen.dart` (`_TimerBar`, `_MiscueDrawer`); tests `test/ui/phil_iri_reading_screen_test.dart`. The screen is the assessor's only (tutor, coordinator or admin): no learner side (reading coordinator, 2026-11-28).
+Built 2026-11-28 in `lib/ui/phil_iri/reading_screen.dart` (`_TimerBar`, `_MiscueDrawer`; held marks 2026-12-07 in `lib/ui/phil_iri/held_miscues.dart`); tests `test/ui/phil_iri_reading_screen_test.dart`. The screen is the assessor's only (tutor, coordinator or admin): no learner side (reading coordinator, 2026-11-28).
 Console: `phil-iri-timer-start|pause|resume|stop|reset <readingId> [time]`, `phil-iri-timer <readingId>`,
 `phil-iri-minute-end <readingId> <wordIndex>`.
 
