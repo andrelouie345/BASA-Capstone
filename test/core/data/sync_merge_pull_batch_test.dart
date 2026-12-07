@@ -87,4 +87,69 @@ void main() {
     expect(countStudents, 450);
     expect(countClasses, 2);
   });
+
+  test('a clash late in a window does not skip the rows written before it, nor their children', () async {
+    // The clash sits after more than one INSERT statement's worth of rows
+    // (at most 200 per statement), so earlier statements of the same window
+    // have already run when it fails.
+    final classRepo = AralClassRepositorySqlite(db);
+    await classRepo.insert(const AralClass(
+      schoolId: 1,
+      schoolYear: '2026-2027',
+      className: 'Late Clash',
+      gradeLevel: 4,
+    ));
+    final classes = [
+      for (var i = 1; i <= 250; i++)
+        {
+          'id': 10000 + i,
+          'school_id': 1,
+          'school_year': '2026-2027',
+          'class_name': 'Early $i',
+          'grade_level': 4,
+          'row_version': 1,
+        },
+      {
+        'id': 20000,
+        'school_id': 1,
+        'school_year': '2026-2027',
+        'class_name': 'Late Clash',
+        'grade_level': 4,
+        'row_version': 1,
+      },
+    ];
+    final sessions = [
+      {
+        'id': 30001,
+        'tutor_id': userId,
+        'school_id': 1,
+        'school_year': '2026-2027',
+        'session_no': 1,
+        'held_on': '2026-07-01',
+        'minutes': 60,
+        'setup': 'pull_out',
+        'class_id': 10001,
+        'row_version': 1,
+      },
+    ];
+
+    final merge = await repo.mergePull(
+      {
+        'schools': [
+          {'id': 1, 'school_id': 'S1', 'school_name': 'Batch School'},
+        ],
+        'aral_classes': classes,
+        'aral_sessions': sessions,
+      },
+      userId: userId,
+      email: 'admin@batch.test',
+      discardLocal: false,
+    );
+
+    expect(merge.skippedNewClash, 1);
+    expect(merge.serverRows['aral_classes'], 250);
+    expect(merge.serverRows['aral_sessions'], 1);
+    final session = await db.query('aral_sessions', where: 'id = ?', whereArgs: [30001]);
+    expect(session, hasLength(1));
+  });
 }

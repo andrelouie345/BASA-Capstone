@@ -390,10 +390,18 @@ class SyncLocalRepositorySqlite implements SyncLocalRepository {
         ];
         batch.rawInsert('INSERT INTO $table ($colSql) VALUES $valuesSql', args);
       }
+      // A window is several statements: when a later one clashes, the earlier
+      // ones have already written their rows. Undo the whole window before
+      // the row-by-row retry, or those rows clash with themselves there and
+      // are skipped as clashes, taking their children with them.
+      await txn.execute('SAVEPOINT pull_window');
       try {
         await batch.commit(noResult: true);
+        await txn.execute('RELEASE pull_window');
         written += window.length;
       } on DatabaseException catch (e) {
+        await txn.execute('ROLLBACK TO pull_window');
+        await txn.execute('RELEASE pull_window');
         if (keyColumn == null || !e.isUniqueConstraintError()) rethrow;
         written += await insertRowByRow(window);
       }
