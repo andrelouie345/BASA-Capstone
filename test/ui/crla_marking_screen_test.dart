@@ -270,6 +270,54 @@ void main() {
     expect((await _state(tester, a)).miscues, 1);
   });
 
+  // Owner 2026-12-07 (the Phil-IRI lag, same on CRLA): a word tap shows at
+  // once and no tap is lost while an earlier one is still being saved.
+  group('word taps keep pace', () {
+    bool struck(WidgetTester tester, String word) =>
+        tester.widget<Text>(find.text(word)).style?.decoration == TextDecoration.lineThrough;
+
+    testWidgets('a tapped word shows as a miscue before the save finishes', (tester) async {
+      final a = (await tester.runAsync(_attempt))!;
+      await _open(tester, CrlaMarkingScreen(assessmentId: a));
+      await _tap(tester, _button('Start'));
+      await tester.ensureVisible(find.text('t3'));
+      await tester.pump();
+      await tester.tap(find.text('t3'));
+      await tester.pump(); // one frame: the save has not run yet
+      expect(struck(tester, 't3'), isTrue);
+      await _settle(tester);
+      expect(struck(tester, 't3'), isTrue);
+      expect((await _state(tester, a)).miscues, 1);
+    });
+
+    testWidgets('quick taps on two words both count', (tester) async {
+      final a = (await tester.runAsync(_attempt))!;
+      await _open(tester, CrlaMarkingScreen(assessmentId: a));
+      await _tap(tester, _button('Start'));
+      await tester.ensureVisible(find.text('t3'));
+      await tester.pump();
+      await tester.tap(find.text('t3'));
+      await tester.pump();
+      await tester.tap(find.text('t5'));
+      await tester.pump();
+      expect((struck(tester, 't3'), struck(tester, 't5')), (true, true));
+      await _settle(tester);
+      final s = await _state(tester, a);
+      expect(s.evidence.words.map((w) => w.wordIndex).toSet(), {3, 5});
+      expect(find.text('2'), findsWidgets); // the Miscues tile follows
+    });
+
+    testWidgets('a refused tap is taken back on screen', (tester) async {
+      final a = (await tester.runAsync(_attempt))!;
+      await _open(tester, CrlaMarkingScreen(assessmentId: a));
+      await _tap(tester, find.text('t3')); // before the timer starts: refused
+      expect(find.text('Start the timer on a story first.'), findsOneWidget);
+      await tester.tapAt(const Offset(5, 5));
+      await _settle(tester);
+      expect(struck(tester, 't3'), isFalse);
+    });
+  });
+
   // Final review (re-graded): a stray "Done" doesn't fill Task 1 with wrongs.
   testWidgets('done with unmarked items asks first', (tester) async {
     final a = (await tester.runAsync(_attempt))!;

@@ -78,6 +78,9 @@ Calls (`CrlaViewModel`; marks and taps return `CrlaDigitizedState` from `core/mo
   The first timing stays in the record."). `toggleWord(id, wordIndex)` marks a miscue, again removes it;
   `kind: CrlaWordMarkKind.selfCorrected` for a self-correction (recorded, not counted). `answerQuestion(id, questionNo,
   CrlaAnswerMark.correct | incorrect | notAsked)`.
+- Keeping pace (owner 2026-12-07): every marking call returns the attempt's new state; the screen shows it instead of
+  reloading the attempt. A word tap shows at once and is saved in the order tapped (the ViewModel runs one call per
+  attempt at a time), so quick taps on several words are never dropped; a refused tap is shown and taken back.
 - While the timer runs, call `storyTimer(id)` about once a second for the clock: at the grade's limit (`timeLimitSeconds`)
   it stops itself, dated at the limit (also when the app was closed). Then `lastWordNeeded` is true: ask "Tap the last
   word the learner reached" and call `setLastWordReached(id, wordIndex)`. Part 2 is saved only after that.

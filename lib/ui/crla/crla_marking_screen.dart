@@ -52,9 +52,27 @@ class _CrlaMarkingScreenState extends State<CrlaMarkingScreen> {
   bool _editingWordMarks = false;
   // One marking call at a time: a quick double tap must not mark and unmark.
   bool _busy = false;
+  // The state the last marking call returned, shown instead of the loaded
+  // one, so a mark needs no reload of the whole attempt; cleared by a reload.
+  CrlaDigitizedState? _live;
+  CrlaResult? _liveResult;
+  // Story words tapped but not saved yet: index -> the kind they will have
+  // (null = no mark). Shown at once so the tutor keeps pace with the reader;
+  // the ViewModel saves the taps one after another, in order.
+  final _wordsTapped = <int, CrlaWordMarkKind?>{};
+  int _wordSaves = 0;
   void _again() => setState(() => _reload++);
 
   int get _id => widget.assessmentId;
+
+  /// After a call: show what it returned, and the profile it may have changed.
+  Future<void> _took(CrlaViewModel crla, CrlaDigitizedState state) async {
+    if (!state.lastWordNeeded) _editingWordMarks = false;
+    _live = state;
+    final result = await crla.getResult(_id);
+    if (!mounted) return;
+    setState(() => _liveResult = result);
+  }
 
   /// Runs a marking call; the Task 2 switch is confirmed, then repeated.
   Future<void> _mark(Future<CrlaDigitizedState> Function(CrlaViewModel vm, bool confirmed) call) async {
@@ -62,8 +80,8 @@ class _CrlaMarkingScreenState extends State<CrlaMarkingScreen> {
     _busy = true;
     final crla = vmsOf(context).crla;
     try {
-      final state = await call(crla, false);
-      if (!state.lastWordNeeded) _editingWordMarks = false;
+      await _took(crla, await call(crla, false));
+      return;
     } on ViewModelException catch (e) {
       if (!mounted) return;
       if (e.message == _switchTask2) {
@@ -79,6 +97,38 @@ class _CrlaMarkingScreenState extends State<CrlaMarkingScreen> {
       _busy = false;
     }
     if (mounted) _again();
+  }
+
+  /// A story word tap or hold: shown at once, saved in the order tapped. A
+  /// tap is never dropped for an earlier one still being saved. A refusal is
+  /// shown and the page reloaded, which takes back the taps not saved.
+  Future<void> _tapWord(int index, CrlaWordMarkKind kind, CrlaWordMarkKind? shown) async {
+    final crla = vmsOf(context).crla;
+    setState(() {
+      _wordsTapped[index] = shown == kind ? null : kind;
+      _wordSaves++;
+    });
+    try {
+      final state = await crla.toggleWord(_id, index, kind: kind);
+      if (!mounted) return;
+      _live = state;
+    } catch (e) {
+      if (!mounted) return;
+      _wordsTapped.clear();
+      await runAction(context, () => Future<void>.error(e), where: 'CrlaMarking');
+    } finally {
+      _wordSaves--;
+    }
+    if (!mounted) return;
+    if (_wordSaves == 0) {
+      // Everything tapped is saved (or taken back): the saved marks show.
+      _wordsTapped.clear();
+      if (_live == null) {
+        _again();
+      } else {
+        await _took(crla, _live!);
+      }
+    }
   }
 
   /// "Done": the items not marked count as wrong, so ask first when there are any.
@@ -129,10 +179,17 @@ class _CrlaMarkingScreenState extends State<CrlaMarkingScreen> {
         load: (vms) async {
           final crla = vms.crla;
           final form = await crla.form(_id);
-          return _MarkData(await crla.getAssessment(_id), form, await crla.storyTimer(_id), await crla.getResult(_id));
+          final data = _MarkData(await crla.getAssessment(_id), form, await crla.storyTimer(_id), await crla.getResult(_id));
+          // A reload is the newest state: what the last call returned is older.
+          _live = null;
+          _liveResult = null;
+          return data;
         },
-        builder: (context, d, _) {
-          if (d == null) return const EmptyNote('This attempt is not on this device.');
+        builder: (context, loaded, _) {
+          if (loaded == null) return const EmptyNote('This attempt is not on this device.');
+          final d = _live == null
+              ? loaded
+              : _MarkData(loaded.attempt, loaded.form, _live!, _liveResult ?? loaded.result);
           final s = d.state;
           final theme = Theme.of(context);
           final a = d.attempt;
@@ -244,7 +301,12 @@ class _CrlaMarkingScreenState extends State<CrlaMarkingScreen> {
     final storyNo = s.storyNo ?? _pickedStory ?? (stories.isEmpty ? null : stories.first.storyNo);
     final story = stories.where((x) => x.storyNo == storyNo).firstOrNull;
     if (story == null) return const EmptyNote('No story in this form.');
-    final words = {for (final w in s.evidence.words) if (w.storyNo == story.storyNo) w.wordIndex: w.kind};
+    final words = <int, CrlaWordMarkKind>{
+      for (final w in s.evidence.words) if (w.storyNo == story.storyNo) w.wordIndex: w.kind,
+    };
+    for (final MapEntry(key: i, value: kind) in _wordsTapped.entries) {
+      kind == null ? words.remove(i) : words[i] = kind;
+    }
     final answers = {for (final x in s.evidence.answers) if (x.storyNo == story.storyNo) x.questionNo: x.mark};
     final timed = s.timerStatus == TimerStatus.stopped;
     final editingWordMarks = s.lastWordNeeded && _editingWordMarks;
@@ -252,9 +314,9 @@ class _CrlaMarkingScreenState extends State<CrlaMarkingScreen> {
 
     VoidCallback? wordTap(int index) {
       if (choosingLastWord) return () => _mark((vm, _) => vm.setLastWordReached(_id, index));
-      if (!editingWordMarks) return () => _mark((vm, _) => vm.toggleWord(_id, index));
+      if (!editingWordMarks) return () => _tapWord(index, CrlaWordMarkKind.miscue, words[index]);
       final kind = words[index];
-      return kind == null ? null : () => _mark((vm, _) => vm.toggleWord(_id, index, kind: kind));
+      return kind == null ? null : () => _tapWord(index, kind, kind);
     }
 
     return SectionCard(
@@ -319,12 +381,15 @@ class _CrlaMarkingScreenState extends State<CrlaMarkingScreen> {
               onTap: wordTap(i),
               onLongPress: s.lastWordNeeded
                   ? null
-                  : () => _mark((vm, _) => vm.toggleWord(_id, i, kind: CrlaWordMarkKind.selfCorrected)),
+                  : () => _tapWord(i, CrlaWordMarkKind.selfCorrected, words[i]),
             ),
         ]),
         const SizedBox(height: 12),
         StatGrid(tileWidth: 120, tiles: [
-          StatTile(label: 'Miscues', value: '${s.miscues}', icon: Icons.spellcheck),
+          StatTile(
+              label: 'Miscues',
+              value: '${_wordsTapped.isEmpty ? s.miscues : words.values.where((k) => k == CrlaWordMarkKind.miscue).length}',
+              icon: Icons.spellcheck),
           StatTile(label: 'Words read', value: s.wordsRead?.toString() ?? '—', icon: Icons.format_list_numbered),
           StatTile(label: 'Comprehension', value: '${s.comprehension}', icon: Icons.quiz_outlined),
         ]),
