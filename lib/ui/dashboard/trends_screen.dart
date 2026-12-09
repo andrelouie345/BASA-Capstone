@@ -21,7 +21,7 @@ import 'trend_chart_view.dart';
 
 /// Category tabs on the Coordinator / Admin Trends screen.
 enum TrendCategoryTab {
-  all('All', Icons.dashboard_customize_outlined),
+  all('Overview', Icons.dashboard_customize_outlined),
   philIri('Phil-IRI', Icons.menu_book_outlined),
   crla('CRLA', Icons.record_voice_over_outlined),
   aral('ARAL', Icons.trending_up_rounded);
@@ -812,41 +812,31 @@ class _AdminTrendsView extends StatelessWidget {
         ),
         const SizedBox(height: 14),
 
-        // Category Content
+        // Category Content — focused 2–4 chart views per tab to eliminate visual overload
         switch (selectedCategory) {
           TrendCategoryTab.all => Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // Row 1: Reading distributions side-by-side (matching segmented bar geometry & height)
               BentoGrid(
                 desktopColumns: 2,
                 tabletColumns: 1,
                 phoneColumns: 1,
-                children: [philCompletionCard, philBandsCard],
+                children: [philBandsCard, crlaProfilesCard],
               ),
               const SizedBox(height: 12),
+              // Row 2: Round completion & ARAL division exits side-by-side (matching horizontal bar geometry)
               BentoGrid(
                 desktopColumns: 2,
                 tabletColumns: 1,
                 phoneColumns: 1,
-                children: [crlaProfilesCard, aralExitsCard],
+                children: [philCompletionCard, aralExitsCard],
               ),
               const SizedBox(height: 12),
-              BentoGrid(
-                desktopColumns: 2,
-                tabletColumns: 1,
-                phoneColumns: 1,
-                children: [aralCrlaCard, aralPhilCard],
-              ),
-              if (monthlyControlBar != null) ...[
-                const SizedBox(height: 14),
-                monthlyControlBar,
-              ],
-              const SizedBox(height: 12),
-              BentoGrid(
-                desktopColumns: 2,
-                tabletColumns: 1,
-                phoneColumns: 1,
-                children: [aralSessionsCard, aralAttendanceCard],
+              // Calm progressive-disclosure callout for ARAL effectiveness & monthly tutor activity
+              _AralDeepDiveCallout(
+                sessionsSummary: '${sessKpi.value} ARAL sessions (${sessKpi.subtitle})',
+                onOpenAral: () => onCategoryChanged(TrendCategoryTab.aral),
               ),
             ],
           ),
@@ -863,13 +853,11 @@ class _AdminTrendsView extends StatelessWidget {
               aralPhilCard,
             ],
           ),
-          TrendCategoryTab.crla => Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              crlaProfilesCard,
-              const SizedBox(height: 12),
-              aralCrlaCard,
-            ],
+          TrendCategoryTab.crla => BentoGrid(
+            desktopColumns: 2,
+            tabletColumns: 1,
+            phoneColumns: 1,
+            children: [crlaProfilesCard, aralCrlaCard],
           ),
           TrendCategoryTab.aral => Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -880,8 +868,6 @@ class _AdminTrendsView extends StatelessWidget {
                 phoneColumns: 1,
                 children: [aralCrlaCard, aralPhilCard],
               ),
-              const SizedBox(height: 12),
-              aralExitsCard,
               if (monthlyControlBar != null) ...[
                 const SizedBox(height: 14),
                 monthlyControlBar,
@@ -893,6 +879,8 @@ class _AdminTrendsView extends StatelessWidget {
                 phoneColumns: 1,
                 children: [aralSessionsCard, aralAttendanceCard],
               ),
+              const SizedBox(height: 12),
+              aralExitsCard,
             ],
           ),
         },
@@ -1024,7 +1012,67 @@ class _TrendCategoryChip extends StatelessWidget {
   }
 }
 
+class _AralDeepDiveCallout extends StatelessWidget {
+  final String sessionsSummary;
+  final VoidCallback onOpenAral;
+
+  const _AralDeepDiveCallout({
+    required this.sessionsSummary,
+    required this.onOpenAral,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return BentoCard(
+      surface: BentoSurface.subtle,
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+      child: Wrap(
+        spacing: 14,
+        runSpacing: 10,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const IconBadge(Icons.trending_up_rounded, size: 34),
+              const SizedBox(width: 12),
+              Flexible(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'ARAL Effectiveness & Monthly Tutor Activity',
+                      style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '$sessionsSummary · Compare learner progress since start and monthly attendance.',
+                      style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          FilledButton.tonalIcon(
+            key: const ValueKey<String>('open-aral-trends'),
+            onPressed: onOpenAral,
+            icon: const Icon(Icons.arrow_forward_rounded, size: 16),
+            label: const Text('Open ARAL trends'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _CrlaVariantSelector extends StatelessWidget {
+  static const String _allSentinel = '_all';
+
   final String? selectedVariant;
   final ValueChanged<String?> onChanged;
 
@@ -1035,18 +1083,71 @@ class _CrlaVariantSelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Wrap(
-      spacing: 4,
-      runSpacing: 4,
-      children: [
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final activeLabel = _crlaVariantOptions
+            .where((opt) => opt.$1 == selectedVariant)
+            .map((opt) => opt.$2)
+            .firstOrNull ??
+        'All languages';
+
+    return PopupMenuButton<String>(
+      key: const ValueKey<String>('crla-language-menu'),
+      tooltip: 'Filter CRLA language',
+      initialValue: selectedVariant ?? _allSentinel,
+      onSelected: (val) => onChanged(val == _allSentinel ? null : val),
+      itemBuilder: (context) => [
         for (final (code, label) in _crlaVariantOptions)
-          ChoiceChip(
-            label: Text(label),
-            selected: selectedVariant == code,
-            visualDensity: VisualDensity.compact,
-            onSelected: (_) => onChanged(code),
+          PopupMenuItem<String>(
+            value: code ?? _allSentinel,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  selectedVariant == code ? Icons.check_rounded : Icons.translate_rounded,
+                  size: 16,
+                  color: selectedVariant == code ? colors.primary : colors.onSurfaceVariant,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  label,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: selectedVariant == code ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
           ),
       ],
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 148),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        decoration: BoxDecoration(
+          color: colors.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(BasaRadius.small),
+          border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.7)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.translate_rounded, size: 13, color: colors.primary),
+            const SizedBox(width: 5),
+            Flexible(
+              child: Text(
+                activeLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: colors.onSurface,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            const SizedBox(width: 2),
+            Icon(Icons.keyboard_arrow_down_rounded, size: 15, color: colors.onSurfaceVariant),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1084,6 +1185,7 @@ class _SafeSegmentedTrendBentoCard extends StatelessWidget {
         eyebrow: eyebrow,
         title: title,
         icon: icon,
+        trailing: headerAction,
         child: Text(safeChart.error!, style: TextStyle(color: colors.error)),
       );
     }
@@ -1096,17 +1198,8 @@ class _SafeSegmentedTrendBentoCard extends StatelessWidget {
       progressColors: progressColors,
       roundFilter: roundFilter,
       emptyMessage: emptyMessage,
-      footer: (headerAction == null && footer == null)
-          ? null
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ?headerAction,
-                if (headerAction != null && footer != null) const SizedBox(height: 10),
-                ?footer,
-              ],
-            ),
+      headerTrailing: headerAction,
+      footer: footer,
     );
   }
 }

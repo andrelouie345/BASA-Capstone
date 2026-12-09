@@ -272,12 +272,18 @@ void main() {
     expect(find.text('CRLA GRADE READY'), findsOneWidget);
     expect(find.text('ARAL SESSIONS HELD'), findsOneWidget);
 
-    // Clean card titles and "Done target: 85%" instead of "Line: 85".
+    // Clean card titles and "Done target: 85%" instead of "Line: 85" on calm 4-card Overview.
     expect(find.text('Phil-IRI Round Completion'), findsOneWidget);
     expect(find.text('Phil-IRI Form 2b Bands'), findsOneWidget);
     expect(find.text('CRLA Reading Profiles'), findsOneWidget);
+    expect(find.text('ARAL Exits (Grades 4–10)'), findsOneWidget);
     expect(find.text('Done target: 85%'), findsOneWidget);
     expect(find.textContaining('Line:'), findsNothing);
+    // Monthly tutor charts are progressively disclosed under ARAL, not dumped onto Overview.
+    expect(find.text('ARAL Sessions per Month'), findsNothing);
+    expect(find.text('ARAL Attendance per Month'), findsNothing);
+    expect(find.byKey(const ValueKey<String>('crla-language-menu')), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('open-aral-trends')), findsOneWidget);
 
     // Switch category tabs: Phil-IRI, CRLA, ARAL.
     await tester.tap(find.byKey(const ValueKey<TrendCategoryTab>(TrendCategoryTab.philIri)));

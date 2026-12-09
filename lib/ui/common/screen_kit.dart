@@ -900,6 +900,13 @@ Future<String> saveTextExport(String fileName, String text) async {
   return path;
 }
 
+/// Saves binary [bytes] (such as an `.xlsx` workbook) as [fileName] in the export folder; returns the full path.
+Future<String> saveBytesExport(String fileName, List<int> bytes) async {
+  final path = await exportPath(fileName);
+  await File(path).writeAsBytes(bytes);
+  return path;
+}
+
 /// Says where a file was saved, the path selectable.
 Future<void> showSaved(BuildContext context, String path) =>
     showTextDialog(context, title: 'Saved', text: 'The file was saved to:\n$path');

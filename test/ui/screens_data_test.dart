@@ -126,7 +126,8 @@ void main() {
     expect(find.textContaining('Adviser: Ms. Dela Cruz'), findsOneWidget); // only Rose has one
 
     await _show(tester, const LearnersScreen());
-    await _pick(tester, 'Section', 'Grade 2 · Rose ($_year)');
+    await tester.tap(find.text('Rose'));
+    await _settle(tester);
     expect(find.textContaining('Santos'), findsOneWidget);
     expect(find.textContaining('Reyes'), findsOneWidget);
     expect(find.textContaining('Cruz'), findsNothing);

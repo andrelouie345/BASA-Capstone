@@ -1,8 +1,8 @@
 // lib/ui/dashboard/trend_chart_view.dart
 // Draws TrendChart visualizations for the Trends screen:
 // 1. TrendChartView: horizontal round comparison bars (e.g., Phil-IRI Round Completion, ARAL Exits).
-// 2. MonthlySessionsChartCard: vertical stacked column chart by month with school/tutor totals.
-// 3. MonthlyAttendanceChartCard: auto-scaled multi-line trend chart by month with smart Y-axis.
+// 2. MonthlySessionsChartCard: calm solid monthly column chart with average guide line & aligned breakdown.
+// 3. MonthlyAttendanceChartCard: calm single-line school trend (with min–max tutor band) or 1-tutor comparison.
 // All colours derive from Theme.of(context).colorScheme (light & dark mode safe).
 import 'package:flutter/material.dart';
 
@@ -590,94 +590,96 @@ class _MonthlySessionsChartCardState extends State<MonthlySessionsChartCard> {
               isPercent: false,
             )
           else ...[
-            // Vertical Stacked Column Chart (no LayoutBuilder so safe inside IntrinsicHeight)
+            // Calm Solid Monthly Column Chart with dashed Avg guide (no LayoutBuilder so safe inside IntrinsicHeight)
             SizedBox(
-              height: 176,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
+              height: 172,
+              child: Stack(
+                fit: StackFit.expand,
                 children: [
-                  for (var m = 0; m < months.length; m++)
-                    Expanded(
-                      child: _StackedMonthColumn(
-                        monthLabel: formatYearMonthLabel(months[m]),
-                        total: monthTotals[m],
-                        maxTotal: maxMonthTotal,
-                        focused: m == focusIdx,
-                        segments: [
-                          for (var t = 0; t < tutorSeries.length; t++)
-                            if (isolatedIdx < 0 || isolatedIdx == t)
-                              (
-                                value: (m < tutorSeries[t].values.length ? tutorSeries[t].values[m] : null)
-                                        ?.toDouble() ??
-                                    0,
-                                color: tutorSeriesColor(colors, t),
-                              ),
-                        ],
-                        onTap: () => setState(() => _focusedMonthIdx = m),
+                  if (avgPerMonth > 0 && maxMonthTotal > 0)
+                    CustomPaint(
+                      painter: _SessionAvgGuidePainter(
+                        avgRatio: (avgPerMonth / maxMonthTotal).clamp(0.0, 1.0),
+                        lineColor: colors.outlineVariant.withValues(alpha: 0.7),
                       ),
                     ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      for (var m = 0; m < months.length; m++)
+                        Expanded(
+                          child: _SolidMonthColumn(
+                            monthLabel: formatYearMonthLabel(months[m]),
+                            total: monthTotals[m],
+                            maxTotal: maxMonthTotal,
+                            focused: m == focusIdx,
+                            barColor: isolatedIdx >= 0
+                                ? tutorSeriesColor(colors, isolatedIdx)
+                                : colors.primary,
+                            onTap: () => setState(() => _focusedMonthIdx = m),
+                          ),
+                        ),
+                    ],
+                  ),
                 ],
               ),
             ),
             const SizedBox(height: 12),
 
-            // Focused Month Breakdown Strip
+            // Focused Month Aligned Breakdown Box (avoids repeating the bar label directly twice)
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
                 color: colors.surfaceContainerLow,
                 borderRadius: BorderRadius.circular(BasaRadius.small),
                 border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.55)),
               ),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        formatYearMonthLabel(months[focusIdx], includeYear: true),
-                        style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w800),
-                      ),
-                      Text(
-                        '${monthTotals[focusIdx]} sessions',
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: colors.primary,
-                          fontWeight: FontWeight.w800,
+                      Expanded(
+                        child: Text(
+                          '${formatYearMonthLabel(months[focusIdx], includeYear: true)} · '
+                          '${monthTotals[focusIdx]} ${monthTotals[focusIdx] == 1 ? 'session' : 'sessions'}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w800),
                         ),
                       ),
+                      if (months.length > 1)
+                        Text(
+                          'Tap month to inspect',
+                          style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
+                        ),
                     ],
                   ),
                   if (tutorSeries.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 4,
-                      children: [
-                        for (var t = 0; t < tutorSeries.length; t++)
-                          if (isolatedIdx < 0 || isolatedIdx == t)
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Container(
-                                  width: 8,
-                                  height: 8,
-                                  decoration: BoxDecoration(
-                                    color: tutorSeriesColor(colors, t),
-                                    shape: BoxShape.circle,
-                                  ),
-                                ),
-                                const SizedBox(width: 5),
-                                Text(
-                                  '${tutorSeries[t].name}: '
-                                  '${(focusIdx < tutorSeries[t].values.length ? tutorSeries[t].values[focusIdx] : null)?.round() ?? 0}',
-                                  style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
-                                ),
-                              ],
-                            ),
-                      ],
-                    ),
+                    const SizedBox(height: 8),
+                    for (var t = 0; t < tutorSeries.length; t++)
+                      if (isolatedIdx < 0 || isolatedIdx == t)
+                        Builder(
+                          builder: (context) {
+                            final count =
+                                (focusIdx < tutorSeries[t].values.length ? tutorSeries[t].values[focusIdx] : null)
+                                    ?.round() ??
+                                0;
+                            final focusTotal = monthTotals[focusIdx];
+                            final share = focusTotal <= 0 ? 0.0 : (count / focusTotal).clamp(0.0, 1.0);
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 3),
+                              child: _FocusedTutorMetricRow(
+                                tutorName: tutorSeries[t].name,
+                                dotColor: tutorSeriesColor(colors, t),
+                                valueLabel: '$count',
+                                barFraction: share,
+                              ),
+                            );
+                          },
+                        ),
                   ],
                 ],
               ),
@@ -689,20 +691,20 @@ class _MonthlySessionsChartCardState extends State<MonthlySessionsChartCard> {
   }
 }
 
-class _StackedMonthColumn extends StatelessWidget {
+class _SolidMonthColumn extends StatelessWidget {
   final String monthLabel;
   final int total;
   final int maxTotal;
   final bool focused;
-  final List<({double value, Color color})> segments;
+  final Color barColor;
   final VoidCallback onTap;
 
-  const _StackedMonthColumn({
+  const _SolidMonthColumn({
     required this.monthLabel,
     required this.total,
     required this.maxTotal,
     required this.focused,
-    required this.segments,
+    required this.barColor,
     required this.onTap,
   });
 
@@ -710,12 +712,10 @@ class _StackedMonthColumn extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    const maxBarHeight = 122.0;
+    const maxBarHeight = 118.0;
     final barHeight = maxTotal <= 0 || total <= 0
         ? 4.0
         : (total / maxTotal * maxBarHeight).clamp(8.0, maxBarHeight);
-    final positive = [for (final s in segments) if (s.value > 0) s];
-    final segSum = positive.fold<double>(0, (a, s) => a + s.value);
 
     return InkWell(
       borderRadius: BorderRadius.circular(BasaRadius.small),
@@ -735,34 +735,19 @@ class _StackedMonthColumn extends StatelessWidget {
               '$total',
               maxLines: 1,
               style: theme.textTheme.labelSmall?.copyWith(
-                color: focused ? colors.primary : colors.onSurface,
+                color: focused ? barColor : colors.onSurface,
                 fontWeight: FontWeight.w800,
               ),
             ),
             const SizedBox(height: 5),
-            ClipRRect(
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(6), bottom: Radius.circular(3)),
-              child: SizedBox(
-                width: 34,
-                height: barHeight,
-                child: positive.isEmpty || segSum <= 0
-                    ? ColoredBox(color: colors.surfaceContainerHighest)
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          for (var i = positive.length - 1; i >= 0; i--) ...[
-                            if (i < positive.length - 1)
-                              SizedBox(
-                                height: 1.5,
-                                child: ColoredBox(color: colors.surfaceContainerLowest),
-                              ),
-                            Expanded(
-                              flex: (positive[i].value * 1000 / segSum).round().clamp(1, 10000),
-                              child: ColoredBox(color: positive[i].color),
-                            ),
-                          ],
-                        ],
-                      ),
+            Container(
+              width: 34,
+              height: barHeight,
+              decoration: BoxDecoration(
+                color: total <= 0
+                    ? colors.surfaceContainerHighest
+                    : (focused ? barColor : barColor.withValues(alpha: 0.58)),
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(7), bottom: Radius.circular(3)),
               ),
             ),
             const SizedBox(height: 6),
@@ -777,6 +762,104 @@ class _StackedMonthColumn extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _SessionAvgGuidePainter extends CustomPainter {
+  final double avgRatio;
+  final Color lineColor;
+
+  const _SessionAvgGuidePainter({required this.avgRatio, required this.lineColor});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Bottom offset matches _SolidMonthColumn's label + padding (~26px), maxBarHeight = 118.
+    const bottomPad = 26.0;
+    const maxBarHeight = 118.0;
+    final y = (size.height - bottomPad - avgRatio * maxBarHeight).clamp(8.0, size.height - bottomPad);
+    final paint = Paint()
+      ..color = lineColor
+      ..strokeWidth = 1.2;
+    const dash = 5.0;
+    const gap = 4.0;
+    var x = 4.0;
+    while (x < size.width - 4) {
+      final end = (x + dash).clamp(0.0, size.width - 4);
+      canvas.drawLine(Offset(x, y), Offset(end, y), paint);
+      x += dash + gap;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SessionAvgGuidePainter old) =>
+      old.avgRatio != avgRatio || old.lineColor != lineColor;
+}
+
+class _FocusedTutorMetricRow extends StatelessWidget {
+  final String tutorName;
+  final Color dotColor;
+  final String valueLabel;
+  final double barFraction;
+
+  const _FocusedTutorMetricRow({
+    required this.tutorName,
+    required this.dotColor,
+    required this.valueLabel,
+    required this.barFraction,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Row(
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 7),
+        Expanded(
+          flex: 5,
+          child: Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: tutorName,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.onSurface,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                TextSpan(
+                  text: ' · $valueLabel',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          flex: 3,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: barFraction.clamp(0.0, 1.0),
+              minHeight: 6,
+              color: dotColor.withValues(alpha: 0.85),
+              backgroundColor: colors.surfaceContainerHighest,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -866,7 +949,67 @@ class _MonthlyAttendanceChartCardState extends State<MonthlyAttendanceChartCard>
 
     final focusAvg = isolatedIdx >= 0
         ? (focusIdx < tutorSeries[isolatedIdx].values.length ? tutorSeries[isolatedIdx].values[focusIdx] : null)
-        : (aggSeries != null && focusIdx < aggSeries.values.length ? aggSeries.values[focusIdx] : null);
+        : (aggSeries != null && focusIdx < aggSeries.values.length
+              ? aggSeries.values[focusIdx]
+              : (tutorSeries.isNotEmpty && focusIdx < tutorSeries.first.values.length
+                    ? tutorSeries.first.values[focusIdx]
+                    : null));
+
+    // Calm progressive disclosure:
+    // - All tutors (isolatedIdx < 0): plot ONE clean aggregate line + subtle min–max shaded band (no crossing spaghetti).
+    // - Single tutor selected (isolatedIdx >= 0): plot that tutor's solid line against the dashed school average reference.
+    final aggregateValues = List<num?>.generate(months.length, (m) {
+      if (aggSeries != null && m < aggSeries.values.length && aggSeries.values[m] != null) {
+        return aggSeries.values[m];
+      }
+      final vals = [
+        for (final s in tutorSeries)
+          if (m < s.values.length && s.values[m] != null) s.values[m]!.toDouble(),
+      ];
+      if (vals.isEmpty) return null;
+      return vals.fold<double>(0, (a, b) => a + b) / vals.length;
+    });
+
+    final rangeBand = (isolatedIdx < 0 && tutorSeries.length > 1)
+        ? List<(double, double)?>.generate(months.length, (m) {
+            final vals = [
+              for (final s in tutorSeries)
+                if (m < s.values.length && s.values[m] != null) s.values[m]!.toDouble(),
+            ];
+            if (vals.length < 2) return null;
+            final lo = vals.reduce((a, b) => a < b ? a : b);
+            final hi = vals.reduce((a, b) => a > b ? a : b);
+            return (lo, hi);
+          })
+        : null;
+
+    final paintedLines = <_PaintedSeriesLine>[
+      if (isolatedIdx < 0)
+        _PaintedSeriesLine(
+          values: aggregateValues,
+          color: colors.primary,
+          strokeWidth: 2.8,
+          opacity: 1.0,
+          dashed: false,
+        )
+      else ...[
+        if (aggSeries != null && tutorSeries.length > 1)
+          _PaintedSeriesLine(
+            values: aggregateValues,
+            color: colors.onSurfaceVariant,
+            strokeWidth: 1.8,
+            opacity: 0.65,
+            dashed: true,
+          ),
+        _PaintedSeriesLine(
+          values: tutorSeries[isolatedIdx].values,
+          color: tutorSeriesColor(colors, isolatedIdx),
+          strokeWidth: 2.8,
+          opacity: 1.0,
+          dashed: false,
+        ),
+      ],
+    ];
 
     return BentoCard(
       eyebrow: widget.eyebrow,
@@ -914,9 +1057,9 @@ class _MonthlyAttendanceChartCardState extends State<MonthlyAttendanceChartCard>
               isPercent: true,
             )
           else ...[
-            // Smart Y-Axis Multi-Line Chart (CustomPaint, no LayoutBuilder)
+            // Calm Smart Y-Axis Trend Chart (CustomPaint, no LayoutBuilder)
             SizedBox(
-              height: 176,
+              height: 172,
               child: Column(
                 children: [
                   Expanded(
@@ -962,24 +1105,9 @@ class _MonthlyAttendanceChartCardState extends State<MonthlyAttendanceChartCard>
                                   focusedMonthIdx: focusIdx,
                                   gridColor: colors.outlineVariant.withValues(alpha: 0.45),
                                   focusGuideColor: colors.primary.withValues(alpha: 0.25),
-                                  lines: [
-                                    for (var t = 0; t < tutorSeries.length; t++)
-                                      _PaintedSeriesLine(
-                                        values: tutorSeries[t].values,
-                                        color: tutorSeriesColor(colors, t),
-                                        strokeWidth: isolatedIdx == t ? 3.0 : 2.0,
-                                        opacity: isolatedIdx < 0 || isolatedIdx == t ? 1.0 : 0.18,
-                                        dashed: false,
-                                      ),
-                                    if (aggSeries != null && isolatedIdx < 0)
-                                      _PaintedSeriesLine(
-                                        values: aggSeries.values,
-                                        color: colors.onSurface,
-                                        strokeWidth: 2.6,
-                                        opacity: 0.9,
-                                        dashed: true,
-                                      ),
-                                  ],
+                                  rangeBand: rangeBand,
+                                  rangeBandColor: colors.primary.withValues(alpha: 0.12),
+                                  lines: paintedLines,
                                 ),
                               ),
                               // Interactive month columns for tapping/selecting a month
@@ -1027,72 +1155,60 @@ class _MonthlyAttendanceChartCardState extends State<MonthlyAttendanceChartCard>
             ),
             const SizedBox(height: 12),
 
-            // Focused Month Attendance Strip
+            // Focused Month Aligned Attendance Breakdown Box
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
                 color: colors.surfaceContainerLow,
                 borderRadius: BorderRadius.circular(BasaRadius.small),
                 border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.55)),
               ),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        formatYearMonthLabel(months[focusIdx], includeYear: true),
-                        style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w800),
+                      Expanded(
+                        child: Text(
+                          focusAvg == null
+                              ? formatYearMonthLabel(months[focusIdx], includeYear: true)
+                              : '${formatYearMonthLabel(months[focusIdx], includeYear: true)} · '
+                                    '${isolatedIdx >= 0 ? '${focusAvg.toDouble().toStringAsFixed(1)}%' : 'School avg ${focusAvg.toDouble().toStringAsFixed(1)}%'}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w800),
+                        ),
                       ),
-                      if (focusAvg != null)
+                      if (rangeBand != null)
                         Text(
-                          isolatedIdx >= 0
-                              ? '${focusAvg.toDouble().toStringAsFixed(1)}%'
-                              : 'School avg: ${focusAvg.toDouble().toStringAsFixed(1)}%',
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: colors.tertiary,
-                            fontWeight: FontWeight.w800,
-                          ),
+                          'Shaded: tutor range',
+                          style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
                         ),
                     ],
                   ),
                   if (tutorSeries.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 4,
-                      children: [
-                        for (var t = 0; t < tutorSeries.length; t++)
-                          if (isolatedIdx < 0 || isolatedIdx == t)
-                            Builder(
-                              builder: (context) {
-                                final v = focusIdx < tutorSeries[t].values.length
-                                    ? tutorSeries[t].values[focusIdx]
-                                    : null;
-                                return Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Container(
-                                      width: 8,
-                                      height: 8,
-                                      decoration: BoxDecoration(
-                                        color: tutorSeriesColor(colors, t),
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 5),
-                                    Text(
-                                      '${tutorSeries[t].name}: ${v == null ? '—' : '${v.toDouble().toStringAsFixed(1)}%'}',
-                                      style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
-                                    ),
-                                  ],
-                                );
-                              },
-                            ),
-                      ],
-                    ),
+                    const SizedBox(height: 8),
+                    for (var t = 0; t < tutorSeries.length; t++)
+                      if (isolatedIdx < 0 || isolatedIdx == t)
+                        Builder(
+                          builder: (context) {
+                            final v = focusIdx < tutorSeries[t].values.length
+                                ? tutorSeries[t].values[focusIdx]
+                                : null;
+                            final pct = v == null ? 0.0 : (v.toDouble() / 100.0).clamp(0.0, 1.0);
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 3),
+                              child: _FocusedTutorMetricRow(
+                                tutorName: tutorSeries[t].name,
+                                dotColor: tutorSeriesColor(colors, t),
+                                valueLabel: v == null ? '—' : '${v.toDouble().toStringAsFixed(1)}%',
+                                barFraction: pct,
+                              ),
+                            );
+                          },
+                        ),
                   ],
                 ],
               ),
@@ -1127,6 +1243,8 @@ class _AttendanceLinePainter extends CustomPainter {
   final int focusedMonthIdx;
   final Color gridColor;
   final Color focusGuideColor;
+  final List<(double, double)?>? rangeBand;
+  final Color? rangeBandColor;
   final List<_PaintedSeriesLine> lines;
 
   const _AttendanceLinePainter({
@@ -1136,6 +1254,8 @@ class _AttendanceLinePainter extends CustomPainter {
     required this.focusedMonthIdx,
     required this.gridColor,
     required this.focusGuideColor,
+    this.rangeBand,
+    this.rangeBandColor,
     required this.lines,
   });
 
@@ -1163,6 +1283,37 @@ class _AttendanceLinePainter extends CustomPainter {
       final v = yMax - (yMax - yMin) * (i / 3.0);
       final y = _yFor(v, size.height);
       canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    }
+
+    // Subtle min–max range band across tutors when viewing All tutors.
+    if (rangeBand != null && rangeBandColor != null) {
+      final bandPaint = Paint()
+        ..color = rangeBandColor!
+        ..style = PaintingStyle.fill;
+      var start = 0;
+      while (start < monthCount && start < rangeBand!.length) {
+        if (rangeBand![start] == null) {
+          start++;
+          continue;
+        }
+        var end = start;
+        while (end + 1 < monthCount && end + 1 < rangeBand!.length && rangeBand![end + 1] != null) {
+          end++;
+        }
+        if (end > start) {
+          final path = Path()
+            ..moveTo(_xFor(start, size.width), _yFor(rangeBand![start]!.$2, size.height));
+          for (var m = start + 1; m <= end; m++) {
+            path.lineTo(_xFor(m, size.width), _yFor(rangeBand![m]!.$2, size.height));
+          }
+          for (var m = end; m >= start; m--) {
+            path.lineTo(_xFor(m, size.width), _yFor(rangeBand![m]!.$1, size.height));
+          }
+          path.close();
+          canvas.drawPath(path, bandPaint);
+        }
+        start = end + 1;
+      }
     }
 
     // Vertical guide for focused month.
@@ -1203,9 +1354,16 @@ class _AttendanceLinePainter extends CustomPainter {
       final dotFill = Paint()
         ..color = line.color.withValues(alpha: line.opacity)
         ..style = PaintingStyle.fill;
+      final ringPaint = Paint()
+        ..color = line.color.withValues(alpha: 0.24 * line.opacity)
+        ..style = PaintingStyle.fill;
       for (final (m, pt) in pts) {
-        final radius = m == focusedMonthIdx ? 4.5 : 3.2;
-        canvas.drawCircle(pt, radius, dotFill);
+        if (m == focusedMonthIdx && !line.dashed) {
+          canvas.drawCircle(pt, 8.0, ringPaint);
+          canvas.drawCircle(pt, 4.5, dotFill);
+        } else {
+          canvas.drawCircle(pt, line.dashed ? 2.6 : 3.4, dotFill);
+        }
       }
     }
   }
@@ -1229,6 +1387,7 @@ class _AttendanceLinePainter extends CustomPainter {
       old.monthCount != monthCount ||
       old.yMin != yMin ||
       old.focusedMonthIdx != focusedMonthIdx ||
+      old.rangeBand != rangeBand ||
       old.lines.length != lines.length;
 }
 

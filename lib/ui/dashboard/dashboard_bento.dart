@@ -342,6 +342,10 @@ class SegmentedTrendCard extends StatelessWidget {
 
   /// Optional round filter ('All', 'BOSY', 'MOSY', 'EOSY').
   final String? roundFilter;
+
+  /// Optional compact control rendered in the top-right card header (replaces
+  /// the default `'N rounds'` chip when provided).
+  final Widget? headerTrailing;
   final Widget? footer;
 
   const SegmentedTrendCard({
@@ -354,6 +358,7 @@ class SegmentedTrendCard extends StatelessWidget {
     this.valuesArePercent = false,
     this.progressColors = false,
     this.roundFilter,
+    this.headerTrailing,
     this.footer,
   });
 
@@ -368,6 +373,7 @@ class SegmentedTrendCard extends StatelessWidget {
         eyebrow: eyebrow,
         title: title,
         icon: icon,
+        trailing: headerTrailing,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
@@ -390,6 +396,7 @@ class SegmentedTrendCard extends StatelessWidget {
         eyebrow: eyebrow,
         title: title,
         icon: icon,
+        trailing: headerTrailing,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
@@ -415,10 +422,10 @@ class SegmentedTrendCard extends StatelessWidget {
       eyebrow: eyebrow,
       title: title,
       icon: icon,
-      // Omit duplicate top-right badge when there is only 1 round row.
-      trailing: visibleIndices.length > 1
-          ? StatusChip('${visibleIndices.length} rounds', tone: StatusTone.neutral)
-          : null,
+      // Prefer explicit headerTrailing (e.g. CRLA language picker); otherwise show round count when > 1.
+      trailing:
+          headerTrailing ??
+          (visibleIndices.length > 1 ? StatusChip('${visibleIndices.length} rounds', tone: StatusTone.neutral) : null),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
