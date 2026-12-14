@@ -81,7 +81,7 @@ The debug console (`lib/ui/debug/`) is a developer tool, not an app screen: leav
 
 ## Light and dark mode
 
-The app needs both a **light mode** and a **dark mode**. Neither is built yet: the `MaterialApp` in `lib/app_shell.dart` sets no `theme` or `darkTheme`. Add both there, and in every screen take colours from the theme (`Theme.of(context).colorScheme`), never hard-coded colours, so each screen works in both.
+The app supports both **light mode** and **dark mode** (both `theme` and `darkTheme` are wired in `lib/app_shell.dart` via `basaThemeData`). In every screen, take colours from the theme (`Theme.of(context).colorScheme`), never hard-coded colours, so each screen works in both modes.
 
 The colours are **customizable**, for each mode, with **defaults preset**:
 - You choose the colour names and their default values, in one Dart file under `lib/ui/` (e.g. `lib/ui/theme/basa_colors.dart`).
@@ -155,6 +155,26 @@ The UI team works on one shared branch, **`frontend_dev`** (not `main`, not `exc
 4. Update your row in `checklist.md`.
 
 The backend owner looks over `frontend_dev` and brings it back to the backend branch.
+
+## Current UI status (branch `don`)
+
+All 58 core frontend checklist items in `checklist.md` are implemented across both builds (`lib/main.dart` and `lib/main_tutor.dart`). Recent redesign work committed on `don`:
+
+- **Learners & Management (`lib/ui/learners/`):**
+  - **Schools** (`schools_screen.dart`, `test/ui/schools_screen_test.dart`): Bento KPI summary, adaptive single-school profile view (`SCHOOL PROFILE`) vs. multi-school searchable directory with region filters, local section/learner counts, and detail modal.
+  - **Sections** (`sections_screen.dart`, `test/ui/sections_screen_test.dart`): School identity banner, Bento KPI tiles, school year / grade / missing-adviser filters, learner counts, adviser account status, and detail modal.
+  - **Learners** (`learners_screen.dart`, `test/ui/learners_screen_test.dart`): Browsable Section Directory + paginated class roster (12 per page), search, sex filter, SF1/name/LRN sort, Learner Profile modal, and `.xlsx` export.
+- **CRLA (`lib/ui/crla/` & `lib/ui/admin/`):**
+  - **CRLA by section & Start attempt** (`crla_section_screen.dart`, `test/ui/crla_section_screen_test.dart`): School-year-filtered Grade 1–3 directory (defaults to latest school year), Bento KPIs + `SegmentedBar` reading-profile distribution, aligned `Mother tongue / Filipino / English` columns, 12-per-page pagination, round/test/coverage filters, and structured Bento `Start a CRLA attempt` modal.
+  - **CRLA thresholds** (`crla_thresholds_screen.dart`, `lib/ui/admin/crla_threshold_editing.dart`, `test/ui/crla_thresholds_screen_test.dart`): Plain-language labels (replacing raw internal keys), grouped Part 1 Filipino/English cards, Part 2 live 0%–100% visual band bar with `%` suffixes, `Region default` / `School custom` tags, unified status header, and validated admin edit flow.
+  - **Scoresheet export** (`crla_export_screen.dart`, `test/ui/crla_export_screen_test.dart`): Split-Pane `.xlsx` Export Workbench with live Export Summary sheet (school, section, round, teacher, roster/round readiness), `.xlsx` template path check, error-prevention export button gating, and dismissible post-export confirmation banner.
+  - **Scoresheet import** (`lib/ui/admin/crla_import_screen.dart`, `test/ui/crla_import_screen_test.dart`): Google Classroom–style 1-2-3 import flow with single-class auto-selection, `.xlsx` drag-and-drop (`desktop_drop`) and native PC/device file browser (`file_picker`), collapsed optional import options, automatic learner check/review with status filters, and post-import `Import another file` reset.
+- **Home, Dashboard & Analytics (`lib/ui/home/`, `lib/ui/dashboard/`):**
+  - Updated `HomeScreen`, `DashboardScreen`, `CalendarScreen`, `RemindersScreen`, and `TrendsScreen` with Bento layouts, theme-driven charts, and widget tests (`test/ui/*_test.dart`).
+
+**Verification status (after latest UI edits):** `dart analyze` on modified UI/test files (`0` issues), `dart run tool/check_tutor_imports.dart`, `dart run tool/check_vm_boundary.dart`, and `flutter test` (`1,083` passed, `1` pre-existing skipped) all passed.
+
+**Backend follow-up noted (`Scoresheet export`):** `CrlaExportViewModel.exportScoresheet` currently requires caller-supplied blank `.xlsx` template bytes read from a local file path. Auto-selecting a template by grade would require a backend method such as `CrlaExportViewModel.templateForGrade(int grade)`.
 
 ## Next
 

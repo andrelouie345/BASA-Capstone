@@ -13,6 +13,11 @@ These exist only to show how things fit together. Restyle or replace them in you
 
 The debug console (`lib/ui/debug/`) is a developer tool, not an app screen: leave it as it is.
 
+## Current status
+
+- **Core UI (rows 1–58):** All 58 items are implemented on branch `don` (with recent Bento, split-pane, and Google Classroom-style redesigns on rows **14** Schools, **15** Sections, **16** Learners, **21–22** CRLA by section & Start attempt, **24** CRLA thresholds, **25** Scoresheet export, and **26** Scoresheet import, plus widget tests under `test/ui/`).
+- **Consultation / follow-up items (rows 59–73):** Tracked below; rows 72–73 (`Timed reading` and `Digitized CRLA marking`) are `pushed`, while rows 59–71 remain `in progress`.
+
 ## Screens
 
 | # | Screen | Kind | Build | Doc | Assigned | Status |
@@ -66,7 +71,7 @@ The debug console (`lib/ui/debug/`) is a developer tool, not an app screen: leav
 | 47 | SRP (Summer Remediation Program) | screen | both (own classes) / admin (build, edit) | [reports.md](screens/reports.md#srp-summer-remediation-program) | Andre | pushed |
 | 48 | Report settings (done threshold, auto-approve, offline days) | screen | admin | [reports.md](screens/reports.md#report-settings-done-threshold-auto-approve-offline-days) | Andre | pushed |
 | 49 | Reports & files (hub) | screen | admin | [reports.md](screens/reports.md#reports--files-hub) | Andre | pushed |
-| 50 | Dashboard home | screen | both | [dashboard.md](screens/dashboard.md#dashboard-home) | Andre | in progress |
+| 50 | Dashboard home | screen | both | [dashboard.md](screens/dashboard.md#dashboard-home) | Andre | pushed |
 | 51 | Round calendar | screen | both (view) / admin (set) | [dashboard.md](screens/dashboard.md#round-calendar) | Andre | pushed |
 | 52 | Reminders | screen | tutor reminders both; coordinator reminders admin | [dashboard.md](screens/dashboard.md#reminders) | Andre | pushed |
 | 53 | Trends | screen | tutor activity both; the others admin | [dashboard.md](screens/dashboard.md#trends) | Andre | pushed |

@@ -1,5 +1,7 @@
 **Start here:** [How the BASA code works](docs/guides/BASA_How_the_code_works.pdf) · Why BASA does it this way: [CRLA](docs/guides/BASA_CRLA.pdf) · [Phil-IRI](docs/guides/BASA_Phil-IRI.pdf) · [ARAL](docs/guides/BASA_ARAL.pdf) (the `.html` beside each PDF is its source)
 
+**Frontend UI status & checklist:** [Frontend Handoff & Current Status](docs/handoff/README.md#current-ui-status-branch-don) · [Screen Checklist](docs/handoff/checklist.md) (core UI rows 1–58 implemented on branch `don`, including recent redesigns for Schools, Sections, Learners, CRLA by section, CRLA thresholds, Scoresheet export, and Scoresheet import).
+
 # BASA — Backend Setup Guide
 
 This covers standing up the backend (users, schools, roster, CRLA, Phil-IRI,

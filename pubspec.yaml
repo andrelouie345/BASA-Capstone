@@ -47,6 +47,8 @@ dependencies:
   flutter_svg: ^1.1.6
   excel_plus: ^0.0.3
   excel2003: ^1.0.0
+  file_picker: 11.0.0
+  desktop_drop: 0.8.0
 
 dev_dependencies:
   flutter_test:
