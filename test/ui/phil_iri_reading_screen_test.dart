@@ -529,4 +529,132 @@ void main() {
     expect(rows!.single.readingSeconds, 80);
     expect((await tester.runAsync(() => _t.philIriVm.timer(r.reading)))!.events, isEmpty);
   });
+
+  testWidgets('desktop split shows learner header, live save status, segmented tabs, and Save reading closure',
+      (tester) async {
+    final r = (await tester.runAsync(_reading))!;
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    await tester.pumpWidget(BasaScope(
+      vms: _vms,
+      child: MaterialApp(
+        theme: basaThemeData(Brightness.dark),
+        home: PhilIriReadingScreen(assessmentId: r.session, readingId: r.reading),
+      ),
+    ));
+    await _settle(tester);
+
+    // Learner & section context in app bar + live save state.
+    expect(find.text('CRUZ, Ana'), findsOneWidget);
+    expect(find.text('Grade 7 · S93 · BOSY'), findsOneWidget);
+    expect(find.text('All changes saved'), findsWidgets);
+    expect(find.text('Save reading'), findsOneWidget);
+
+    // Marking a word flips status to Unsaved changes; tapping Save reading persists it.
+    await _tapWord(tester, 'boat');
+    expect(find.text('Unsaved changes'), findsOneWidget);
+    expect(find.text('1 unsaved mark'), findsOneWidget);
+    await tester.tap(find.text('Save reading'));
+    await _settle(tester);
+
+    final marks = (await tester.runAsync(() => _t.philIriVm.miscues(r.reading)))!;
+    expect(marks.map((m) => m.wordIndex), [1]);
+    expect(find.text('All changes saved'), findsWidgets);
+    expect(tester.takeException(), isNull);
+    await tester.binding.setSurfaceSize(null);
+  });
+
+  testWidgets('paginated comprehension steps through questions and tracks answered progress', (tester) async {
+    final pair = (await tester.runAsync(() async {
+      final db = _ctx.localDb;
+      await db.insert('phil_iri_passages', {
+        'id': 602,
+        'collection_id': 1,
+        'level': 7,
+        'title': 'Taho Morning',
+        'body': 'Mama was feeling sick. Lisa ran outside for taho.',
+        'word_count': 9,
+        'is_active': 1,
+      });
+      for (var q = 1; q <= 3; q++) {
+        await db.insert('phil_iri_questions', {
+          'id': 6020 + q,
+          'passage_id': 602,
+          'question_no': q,
+          'question_type': q == 1 ? 'L' : (q == 2 ? 'I' : 'C'),
+          'prompt': 'Prompt for question $q?',
+          'choices': '["Choice alpha","Choice beta","Choice gamma"]',
+          'answer_key': 'a',
+        });
+      }
+      final student = _nextStudent++;
+      await db.insert('students', {
+        'id': student,
+        'lrn': '77777777$student',
+        'last_name': 'ALCANTARA',
+        'first_name': 'Elaine',
+        'school_id': 1,
+      });
+      await db.insert('enrollments', {
+        'student_id': student,
+        'section_id': 93,
+        'school_year': _year,
+        'status': 'active',
+      });
+      final s = await _t.philIriVm.startSession(
+        studentId: student,
+        sectionId: 93,
+        schoolYear: _year,
+        round: PhilIriRound.bosy,
+      );
+      final r = await _t.philIriVm.startReading(
+        assessmentId: s.id!,
+        passageId: 602,
+        method: PhilIriReadingMethod.wholeText,
+      );
+      return (session: s.id!, reading: r.id!);
+    }))!;
+
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    await tester.pumpWidget(BasaScope(
+      vms: _vms,
+      child: MaterialApp(
+        theme: basaThemeData(Brightness.dark),
+        home: PhilIriReadingScreen(assessmentId: pair.session, readingId: pair.reading),
+      ),
+    ));
+    await _settle(tester);
+
+    // Shows Question 1 of 3 only (not Q2 or Q3 stacked below).
+    expect(find.text('Question 1 of 3'), findsOneWidget);
+    expect(find.text('Prompt for question 1?'), findsOneWidget);
+    expect(find.text('Prompt for question 2?'), findsNothing);
+    expect(find.text('Literal'), findsOneWidget);
+
+    // Answer Q1 -> progress updates to 1 of 3 answered and Correct badge shows.
+    await tester.tap(find.text('Choice alpha'));
+    await _settle(tester);
+    expect(find.text('1 of 3 answered'), findsOneWidget);
+    expect(find.text('Correct'), findsOneWidget);
+
+    // Next -> Question 2 of 3 (Inferential).
+    await tester.tap(find.text('Next'));
+    await _settle(tester);
+    expect(find.text('Question 2 of 3'), findsOneWidget);
+    expect(find.text('Prompt for question 2?'), findsOneWidget);
+    expect(find.text('Inferential'), findsOneWidget);
+
+    // Quick-jump pill 3 -> Question 3 of 3 (Critical).
+    await tester.tap(find.byKey(const ValueKey<String>('comp-step-3')));
+    await _settle(tester);
+    expect(find.text('Question 3 of 3'), findsOneWidget);
+    expect(find.text('Prompt for question 3?'), findsOneWidget);
+    expect(find.text('Critical'), findsOneWidget);
+
+    // Previous -> back to Question 2.
+    await tester.tap(find.text('Previous'));
+    await _settle(tester);
+    expect(find.text('Question 2 of 3'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.binding.setSurfaceSize(null);
+  });
 }

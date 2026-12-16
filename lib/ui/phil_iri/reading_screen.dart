@@ -1,20 +1,36 @@
 // lib/ui/phil_iri/reading_screen.dart
-// One passage reading of a Phil-IRI session: its timing, miscues marked on
-// the passage's words (tap a word), observations, the comprehension answers,
-// and the result computed from what is saved (after every save).
+// One passage reading of a Phil-IRI session (Screen 3 of the Phil-IRI flow —
+// docs/handoff/screens/phil-iri.md):
+// Calm, assessor-only live reading workspace:
+// - App bar shows Learner Name, Grade/Section, Round, and live save status
+//   ("All changes saved" vs. "Unsaved changes").
+// - Top Compact Timer & Counter Bar (passage title, 00:00 clock, Start/Pause/
+//   Stop/Restart, clean tonal "Enter the time", Words read / Time, Miscues,
+//   and compact live result badge).
+// - Desktop (>= 1000px): 58% Left full-height Reading Passage with natural
+//   flow, high-contrast interactive word states (Not marked, Miscue,
+//   Self-corrected, Last word read, Held) + 42% Right tabbed Comprehension
+//   (full-width tappable answer rows) & Observations panel with an anchored
+//   "Save reading" footer.
+// - Phone (< 1000px): single scroll flow preserving scroll position on live
+//   word marks (mark live, choose types after).
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 
 import '../../core/models/phil_iri_answer.dart';
+import '../../core/models/phil_iri_assessment.dart';
 import '../../core/models/phil_iri_miscue.dart';
 import '../../core/models/phil_iri_passage.dart';
 import '../../core/models/phil_iri_question.dart';
 import '../../core/models/phil_iri_reading.dart';
 import '../../core/models/phil_iri_timer_event.dart';
 import '../../core/models/phil_iri_types.dart';
+import '../../core/models/section.dart';
+import '../../core/models/student.dart';
 import '../../viewmodels/phil_iri_viewmodel.dart';
 import '../common/screen_kit.dart';
+import '../theme/basa_theme.dart';
 import 'held_miscues.dart';
 import 'session_screen.dart';
 
@@ -27,12 +43,28 @@ class PhilIriReadingScreen extends StatefulWidget {
   State<PhilIriReadingScreen> createState() => _PhilIriReadingScreenState();
 }
 
+enum _RightPaneTab { comprehension, observations }
+
 /// Where a miscue is: the word, or "position not recorded" (imported).
 String _miscueWhere(int? i, List<String> words) =>
     i == null ? 'Position not recorded' : '“${i < words.length ? words[i] : '?'}”';
 
+String _learnerDisplayName(Student? s) {
+  if (s == null) return 'Reading';
+  final last = s.lastName.trim();
+  final first = s.firstName.trim();
+  final mid = (s.middleName ?? '').trim();
+  final given = mid.isEmpty ? first : '$first ${mid[0]}.';
+  if (last.isEmpty) return given.isEmpty ? s.lrn : given;
+  if (given.isEmpty) return last;
+  return '$last, $given';
+}
+
 class _ReadingData {
   final PhilIriReading reading;
+  final PhilIriAssessment? session;
+  final Student? student;
+  final Section? section;
   /// Null = imported from the workbook without a passage ("Untitled"):
   /// no words to mark, and the ViewModel refuses edits (it may be deleted).
   final PhilIriPassage? passage;
@@ -45,8 +77,20 @@ class _ReadingData {
   final PhilIriTimerState? timer;
   /// "Grade 7 · MOSY #1" for the timer bar.
   final String header;
-  const _ReadingData(this.reading, this.passage, this.miscues, this.questions, this.answers, this.result, this.resultNote,
-      this.timer, this.header);
+  const _ReadingData(
+    this.reading,
+    this.session,
+    this.student,
+    this.section,
+    this.passage,
+    this.miscues,
+    this.questions,
+    this.answers,
+    this.result,
+    this.resultNote,
+    this.timer,
+    this.header,
+  );
 }
 
 class _PhilIriReadingScreenState extends State<PhilIriReadingScreen> {
@@ -57,15 +101,25 @@ class _PhilIriReadingScreenState extends State<PhilIriReadingScreen> {
   /// Lives here, not in the loaded data, so a reload never clears it.
   final _held = <int, HeldMiscue>{};
   bool _saving = false;
+  _RightPaneTab? _rightTab;
+  int _questionPage = 0;
+
+  final _headerContext = ValueNotifier<({String title, String? subtitle})>((title: 'Reading', subtitle: null));
+
+  @override
+  void dispose() {
+    _headerContext.dispose();
+    super.dispose();
+  }
 
   void _tapHeld(int index) => setState(() {
-        final next = cycleHeldMiscue(_held[index], index);
-        if (next == null) {
-          _held.remove(index);
-        } else {
-          _held[index] = next;
-        }
-      });
+    final next = cycleHeldMiscue(_held[index], index);
+    if (next == null) {
+      _held.remove(index);
+    } else {
+      _held[index] = next;
+    }
+  });
 
   /// Saves every held mark with its type, in passage order; a mark whose
   /// save fails stays held (runAction shows why). One reload at the end.
@@ -82,7 +136,11 @@ class _PhilIriReadingScreenState extends State<PhilIriReadingScreen> {
         final choice = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
-            title: Text(n == 1 ? '1 marked word comes after the last word read' : '$n marked words come after the last word read'),
+            title: Text(
+              n == 1
+                  ? '1 marked word comes after the last word read'
+                  : '$n marked words come after the last word read',
+            ),
             content: Text(past.map((i) => '“${i < words.length ? words[i] : '?'}”').join(', ')),
             actions: [
               TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Save anyway')),
@@ -123,15 +181,30 @@ class _PhilIriReadingScreenState extends State<PhilIriReadingScreen> {
     _again();
   }
 
+  /// Explicit Save reading button: saves any held marks, or confirms all changes are already saved.
+  Future<void> _saveReading(List<String> words, int? wordsRead) async {
+    if (_saving) return;
+    if (_held.isNotEmpty) {
+      await _saveHeld(words, wordsRead);
+      if (mounted && _held.isEmpty) {
+        showNote(context, 'Reading saved.');
+      }
+      return;
+    }
+    showNote(context, 'All changes are already saved.');
+  }
+
   Future<void> _timing(PhilIriReading r) async {
     final oneMinute = r.method == PhilIriReadingMethod.oneMinute;
-    final f = await askFields(context,
-        title: oneMinute ? 'Words read in one minute' : 'Reading time',
-        fields: [
-          oneMinute
-              ? FieldSpec('v', 'Words read', initial: r.wordsRead?.toString() ?? '', number: true)
-              : FieldSpec('v', 'Reading time in seconds', initial: r.readingSeconds?.toString() ?? '', number: true),
-        ]);
+    final f = await askFields(
+      context,
+      title: oneMinute ? 'Words read in one minute' : 'Reading time',
+      fields: [
+        oneMinute
+            ? FieldSpec('v', 'Words read', initial: r.wordsRead?.toString() ?? '', number: true)
+            : FieldSpec('v', 'Reading time in seconds', initial: r.readingSeconds?.toString() ?? '', number: true),
+      ],
+    );
     final v = int.tryParse(f?['v'] ?? '');
     if (v == null || !mounted) return;
     final vm = vmsOf(context).philIri;
@@ -173,7 +246,13 @@ class _PhilIriReadingScreenState extends State<PhilIriReadingScreen> {
     } else {
       await runAction(
         context,
-        () => vm.markMiscue(readingId: widget.readingId, wordIndex: index, type: r.type!, spokenText: r.spoken, selfCorrected: r.selfCorrected),
+        () => vm.markMiscue(
+          readingId: widget.readingId,
+          wordIndex: index,
+          type: r.type!,
+          spokenText: r.spoken,
+          selfCorrected: r.selfCorrected,
+        ),
         where: 'PhilIriReading',
       );
     }
@@ -183,7 +262,12 @@ class _PhilIriReadingScreenState extends State<PhilIriReadingScreen> {
   /// One minute: the word the learner reached when the timer stopped at 60 s.
   Future<void> _minuteEnd(int index) async {
     final vm = vmsOf(context).philIri;
-    await runAction(context, () => vm.setMinuteEnd(widget.readingId, index), done: 'Last word saved.', where: 'PhilIriReading');
+    await runAction(
+      context,
+      () => vm.setMinuteEnd(widget.readingId, index),
+      done: 'Last word saved.',
+      where: 'PhilIriReading',
+    );
     _again();
   }
 
@@ -195,19 +279,35 @@ class _PhilIriReadingScreenState extends State<PhilIriReadingScreen> {
 
   Future<void> _answer(PhilIriQuestion q, String? chosen, bool lookedBack) async {
     final vm = vmsOf(context).philIri;
-    await runAction(context, () => vm.answer(readingId: widget.readingId, questionId: q.id!, chosen: chosen, lookedBack: lookedBack),
-        where: 'PhilIriReading');
+    await runAction(
+      context,
+      () => vm.answer(readingId: widget.readingId, questionId: q.id!, chosen: chosen, lookedBack: lookedBack),
+      where: 'PhilIriReading',
+    );
     _again();
   }
 
   Future<void> _delete() async {
-    if (!await confirm(context, title: 'Delete this reading?', body: 'Its miscues and answers are deleted too.', action: 'Delete', destructive: true)) {
+    if (!await confirm(
+      context,
+      title: 'Delete this reading?',
+      body: 'Its miscues and answers are deleted too.',
+      action: 'Delete',
+      destructive: true,
+    )) {
       return;
     }
     if (!mounted) return;
     final vm = vmsOf(context).philIri;
     final nav = Navigator.of(context);
-    if (await runStep(context, () => vm.deleteReading(widget.readingId), done: 'Reading deleted.', where: 'PhilIriReading')) nav.pop();
+    if (await runStep(
+      context,
+      () => vm.deleteReading(widget.readingId),
+      done: 'Reading deleted.',
+      where: 'PhilIriReading',
+    )) {
+      nav.pop();
+    }
   }
 
   /// Back with marks not saved: ask before they are thrown away.
@@ -215,11 +315,13 @@ class _PhilIriReadingScreenState extends State<PhilIriReadingScreen> {
     if (didPop || _held.isEmpty || _saving) return; // saving: the pop waits for it
     final n = _held.length;
     final nav = Navigator.of(context);
-    if (!await confirm(context,
-        title: n == 1 ? 'Discard 1 marked word?' : 'Discard $n marked words?',
-        body: 'They are not saved yet.',
-        action: 'Discard',
-        destructive: true)) {
+    if (!await confirm(
+      context,
+      title: n == 1 ? 'Discard 1 marked word?' : 'Discard $n marked words?',
+      body: 'They are not saved yet.',
+      action: 'Discard',
+      destructive: true,
+    )) {
       return;
     }
     if (!mounted) return;
@@ -237,14 +339,70 @@ class _PhilIriReadingScreenState extends State<PhilIriReadingScreen> {
   }
 
   Widget _page(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final hasUnsaved = _held.isNotEmpty;
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Reading'),
+        title: ValueListenableBuilder<({String title, String? subtitle})>(
+          valueListenable: _headerContext,
+          builder: (context, info, _) {
+            if (info.subtitle == null) {
+              return Text(info.title, maxLines: 1, overflow: TextOverflow.ellipsis);
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  info.title,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: colors.onSurface,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  info.subtitle!,
+                  style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            );
+          },
+        ),
         actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: Center(
+              child: StatusChip(
+                _saving
+                    ? 'Saving…'
+                    : hasUnsaved
+                    ? 'Unsaved changes'
+                    : 'All changes saved',
+                tone: hasUnsaved ? StatusTone.warn : StatusTone.good,
+                icon: hasUnsaved ? Icons.edit_note_rounded : Icons.cloud_done_outlined,
+                shrink: true,
+              ),
+            ),
+          ),
           PopupMenuButton<String>(
+            tooltip: 'More options',
             onSelected: (_) => _delete(),
             itemBuilder: (_) => const [
-              PopupMenuItem(value: 'delete', child: ListTile(leading: Icon(Icons.delete_outline), title: Text('Delete reading'))),
+              PopupMenuItem(
+                value: 'delete',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.delete_outline),
+                  title: Text('Delete reading'),
+                ),
+              ),
             ],
           ),
         ],
@@ -254,7 +412,9 @@ class _PhilIriReadingScreenState extends State<PhilIriReadingScreen> {
         reloadKey: _reload,
         load: (vms) async {
           final vm = vms.philIri;
-          final reading = (await vm.readings(widget.assessmentId)).where((r) => r.id == widget.readingId).firstOrNull;
+          final reading = (await vm.readings(widget.assessmentId))
+              .where((r) => r.id == widget.readingId)
+              .firstOrNull;
           if (reading == null) return null;
           final passageId = reading.passageId;
           final passage = passageId == null ? null : await vm.passage(passageId);
@@ -265,7 +425,24 @@ class _PhilIriReadingScreenState extends State<PhilIriReadingScreen> {
           final session = await vm.getSession(widget.assessmentId);
           final current = timer == null
               ? reading
-              : (await vm.readings(widget.assessmentId)).where((r) => r.id == widget.readingId).firstOrNull ?? reading;
+              : (await vm.readings(widget.assessmentId))
+                    .where((r) => r.id == widget.readingId)
+                    .firstOrNull ??
+                reading;
+
+          Section? section;
+          Student? student;
+          if (session != null) {
+            try {
+              final sections = await vms.section.localSections();
+              section = sections.where((s) => s.id == session.sectionId).firstOrNull;
+            } catch (_) {}
+            try {
+              final students = await vms.student.localStudents(session.sectionId);
+              student = students.where((s) => s.id == session.studentId).firstOrNull;
+            } catch (_) {}
+          }
+
           PhilIriPassageResult? result;
           String? note;
           if (current.isTimed) {
@@ -278,6 +455,9 @@ class _PhilIriReadingScreenState extends State<PhilIriReadingScreen> {
           }
           return _ReadingData(
             current,
+            session,
+            student,
+            section,
             passage,
             await vm.miscues(reading.id!),
             passage == null ? const <PhilIriQuestion>[] : await vm.questions(passage.id!),
@@ -289,171 +469,294 @@ class _PhilIriReadingScreenState extends State<PhilIriReadingScreen> {
           );
         },
         builder: (context, d, _) {
-          if (d == null) return const EmptyNote('This reading is not on this device.', icon: Icons.cloud_off_outlined);
+          if (d == null) {
+            return const EmptyNote('This reading is not on this device.', icon: Icons.cloud_off_outlined);
+          }
+
+          final contextTitle = _learnerDisplayName(d.student);
+          final contextSub = [
+            if (d.section != null) 'Grade ${d.section!.gradeLevel} · ${d.section!.sectionName}',
+            if (d.session != null) d.session!.round.label,
+          ].join(' · ');
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            final next = (title: contextTitle, subtitle: contextSub.isEmpty ? null : contextSub);
+            if (_headerContext.value != next) _headerContext.value = next;
+          });
+
           final r = d.reading;
-          final theme = Theme.of(context);
-          final colors = theme.colorScheme;
           final passage = d.passage;
-          // Imported miscues may have no word position (wordIndex null).
-          final byWord = {for (final m in d.miscues) if (m.wordIndex != null) m.wordIndex!: m};
+          final byWord = {
+            for (final m in d.miscues)
+              if (m.wordIndex != null) m.wordIndex!: m,
+          };
           final words = passage?.words ?? const <String>[];
           final oneMinute = r.method == PhilIriReadingMethod.oneMinute;
           final imported = r.importedCorrect != null;
-          final summary = SectionCard(
-            title: passage?.title ?? 'Untitled',
-            icon: Icons.menu_book_outlined,
-            // Typed time only for a reading never timed in BASA (paper testing).
-            trailing: passage == null || (d.timer != null && (d.timer!.status != PhilIriTimerStatus.none || d.timer!.events.isNotEmpty))
-                ? null
-                : FilledButton.tonalIcon(onPressed: () => _timing(r), icon: const Icon(Icons.timer_outlined), label: const Text('Enter the time')),
-            children: [
-              if (d.timer != null) ...[
-                _TimerBar(
-                  readingId: r.id!,
-                  state: d.timer!,
-                  oneMinute: oneMinute,
-                  header: d.header,
-                  onChanged: _again,
-                  // A time typed in (paper testing) that Start would replace.
-                  typed: d.timer!.events.isNotEmpty
-                      ? null
-                      : oneMinute
-                          ? (r.wordsRead == null ? null : '${r.wordsRead} words')
-                          : (r.readingSeconds == null ? null : '${r.readingSeconds} s'),
-                ),
-                const SizedBox(height: 12),
-              ],
-              if (d.timer?.minuteEndNeeded == true)
-                Container(
-                  margin: const EdgeInsets.only(bottom: 12),
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(color: colors.tertiaryContainer, borderRadius: BorderRadius.circular(12)),
-                  child: Row(children: [
-                    Icon(Icons.touch_app_outlined, color: colors.onTertiaryContainer),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text('Tap the last word the learner read',
-                          style: theme.textTheme.titleSmall?.copyWith(color: colors.onTertiaryContainer)),
-                    ),
-                  ]),
-                ),
-              if (passage == null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Text(
-                      'Imported from the workbook without a passage'
+          final countedMiscues = d.miscues.where((m) => m.counts).length;
+          final lastWordIndex = oneMinute && r.wordsRead != null && r.wordsRead! > 0
+              ? r.wordsRead! - 1
+              : null;
+
+          final canManualTime =
+              passage != null &&
+              (d.timer == null || (d.timer!.status == PhilIriTimerStatus.none && d.timer!.events.isEmpty));
+
+          final activeTab = _rightTab ??
+              (d.questions.isNotEmpty ? _RightPaneTab.comprehension : _RightPaneTab.observations);
+
+          final topBar = _ReadingTopBar(
+            passageTitle: passage?.title ?? 'Untitled',
+            headerMeta: d.header,
+            reading: r,
+            timer: d.timer,
+            oneMinute: oneMinute,
+            countedMiscues: countedMiscues,
+            canManualTime: canManualTime,
+            result: d.result,
+            resultNote: d.resultNote,
+            onTimerChanged: _again,
+            onManualTime: () => _timing(r),
+            passageMissingNote: passage == null
+                ? 'Imported from the workbook without a passage'
                       '${r.importedWordCount == null ? '' : ' (${r.importedWordCount} words, typed)'}'
                       '${r.importedCorrect == null ? '' : ' · comprehension ${r.importedCorrect}/${r.importedTotal}'}. '
-                      'It cannot be edited here; it can be deleted.',
-                      style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
-                ),
-              StatGrid(tileWidth: 170, tiles: [
-                StatTile(label: 'Method', value: readingMethodLabel(r.method), icon: Icons.record_voice_over_outlined),
-                StatTile(
-                  label: oneMinute ? 'Words read' : 'Time',
-                  value: oneMinute
-                      ? (r.wordsRead?.toString() ?? 'not yet')
-                      : (r.readingSeconds == null ? 'not yet' : '${r.readingSeconds} s'),
-                  icon: Icons.timer_outlined,
-                ),
-                if (r.method.isOral)
-                  StatTile(label: 'Miscues', value: '${d.miscues.where((m) => m.counts).length}', icon: Icons.spellcheck),
-              ]),
-            ],
+                      'It cannot be edited here; it can be deleted.'
+                : null,
           );
-          final res = d.result;
-          final result = res == null
-              ? null
-              : Card(
-                  color: colors.primaryContainer,
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: DefaultTextStyle.merge(
-                      style: TextStyle(color: colors.onPrimaryContainer),
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Row(children: [
-                          IconBadge(Icons.insights, size: 36, background: colors.primary, foreground: colors.onPrimary),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text('Result: ${res.profile.label}',
-                                style: theme.textTheme.titleMedium?.copyWith(color: colors.onPrimaryContainer)),
+
+          final minuteBanner = d.timer?.minuteEndNeeded == true
+              ? Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  decoration: BoxDecoration(
+                    color: colors.tertiaryContainer,
+                    borderRadius: BorderRadius.circular(BasaRadius.medium),
+                    border: Border.all(color: colors.tertiary.withValues(alpha: 0.4)),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.touch_app_outlined, color: colors.onTertiaryContainer),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Tap the last word the learner read',
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            color: colors.onTertiaryContainer,
+                            fontWeight: FontWeight.w700,
                           ),
-                        ]),
-                        const SizedBox(height: 12),
-                        // No word reading yet (comprehension only): "Not assessed" (phil-iri.md).
-                        if (!res.silent)
-                          Text(res.wordReadingLevel == null
-                              ? 'Word reading: Not assessed'
-                              : 'Word reading ${res.wordReadingPercent}% (${res.wordReadingLevel!.label})'),
-                        Text(res.wordsPerMinute == null || res.speed == null
-                            ? 'Speed: Not assessed'
-                            : '${res.wordsPerMinute!.toStringAsFixed(0)} words per minute (${res.speed!.label})'),
-                        Text(res.comprehensionPercent == null
-                            ? 'Comprehension: blank'
-                            : 'Comprehension ${res.comprehensionPercent}% (${res.comprehensionLevel.label})'),
-                        const SizedBox(height: 8),
-                        Wrap(spacing: 8, runSpacing: 8, children: [
-                          StatusChip(res.profile.label, tone: philIriLevelTone(res.profile)),
-                        ]),
-                      ]),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              : null;
+
+          final passagePane = !r.method.isOral
+              ? Material(
+                  color: colors.surfaceContainerLowest,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(BasaRadius.large),
+                    side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.55)),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(
+                        height: 4,
+                        color: colors.primary.withValues(alpha: 0.65),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.all(22),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(Icons.auto_stories_outlined, size: 18, color: colors.primary),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    passage?.title ?? 'Silent Reading',
+                                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+                                  ),
+                                ),
+                                const StatusChip('Silent reading', shrink: true),
+                              ],
+                            ),
+                            if (passage?.body != null) ...[
+                              const SizedBox(height: 16),
+                              Text(
+                                passage!.body,
+                                style: theme.textTheme.bodyLarge?.copyWith(fontSize: 18, height: 1.8),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              : Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(BasaRadius.large),
+                    boxShadow: [
+                      BoxShadow(
+                        color: colors.shadow.withValues(alpha: 0.08),
+                        blurRadius: 18,
+                        offset: const Offset(0, 6),
+                      ),
+                    ],
+                  ),
+                  child: Material(
+                    color: colors.surfaceContainerLowest,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(BasaRadius.large),
+                      side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.5)),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                          decoration: BoxDecoration(
+                            color: colors.surfaceContainerLow.withValues(alpha: 0.55),
+                            border: Border(
+                              bottom: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.45)),
+                            ),
+                          ),
+                          child: Wrap(
+                            spacing: 12,
+                            runSpacing: 8,
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    width: 3,
+                                    height: 18,
+                                    decoration: BoxDecoration(
+                                      color: colors.primary,
+                                      borderRadius: BorderRadius.circular(2),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Flexible(
+                                    child: Text(
+                                      passage == null ? 'Reading Passage' : 'Reading Sheet · tap any word to mark',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.titleSmall?.copyWith(
+                                        fontWeight: FontWeight.w800,
+                                        color: colors.onSurface,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              _Legend(showLastWord: lastWordIndex != null),
+                            ],
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(22, 18, 22, 22),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (passage?.motivation != null && passage!.motivation!.trim().isNotEmpty) ...[
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                  decoration: BoxDecoration(
+                                    color: colors.primaryContainer.withValues(alpha: 0.25),
+                                    borderRadius: BorderRadius.circular(BasaRadius.small),
+                                    border: Border(
+                                      left: BorderSide(color: colors.primary, width: 3),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    passage.motivation!,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: colors.onSurfaceVariant,
+                                      fontStyle: FontStyle.italic,
+                                      height: 1.45,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 16),
+                              ],
+                              Wrap(
+                                spacing: 2,
+                                runSpacing: 8,
+                                children: [
+                                  for (var i = 0; i < words.length; i++)
+                                    _WordTarget(
+                                      word: words[i],
+                                      miscue: byWord[i],
+                                      held: _held[i],
+                                      isLastWordRead: lastWordIndex == i,
+                                      // Last word of a one-minute reading; a saved miscue opens the drawer;
+                                      // any other word is marked live (no drawer, no save).
+                                      onTap: _saving
+                                          ? null
+                                          : () => d.timer?.minuteEndNeeded == true
+                                              ? _minuteEnd(i)
+                                              : byWord[i] != null
+                                              ? _word(i, words[i], byWord[i])
+                                              : _tapHeld(i),
+                                    ),
+                                ],
+                              ),
+                              if (d.miscues.isNotEmpty) ...[
+                                const SizedBox(height: 20),
+                                Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.5)),
+                                const SizedBox(height: 12),
+                                Text(
+                                  'Saved miscues (${d.miscues.length})',
+                                  style: theme.textTheme.labelLarge?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                for (final m in d.miscues)
+                                  ListRow(
+                                    leading: IconBadge(
+                                      m.selfCorrected ? Icons.undo_rounded : Icons.close_rounded,
+                                      size: 32,
+                                      background: m.selfCorrected
+                                          ? colors.secondaryContainer
+                                          : colors.errorContainer,
+                                      foreground: m.selfCorrected
+                                          ? colors.onSecondaryContainer
+                                          : colors.onErrorContainer,
+                                    ),
+                                    // Imported miscues have no word position: listed, not tappable.
+                                    title:
+                                        '${_miscueWhere(m.wordIndex, words)}: ${m.type.label}'
+                                        '${m.spokenText == null ? '' : ' (said “${m.spokenText}”)'}'
+                                        '${m.selfCorrected ? ' · self-corrected' : ''}',
+                                    trailing: m.wordIndex != null && m.wordIndex! < words.length
+                                        ? const [Icon(Icons.edit_outlined, size: 17)]
+                                        : const [],
+                                    onTap: m.wordIndex != null && m.wordIndex! < words.length
+                                        ? () => _word(m.wordIndex!, words[m.wordIndex!], m)
+                                        : null,
+                                  ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 );
-          final miscues = !r.method.isOral
-              ? null
-              : SectionCard(
-                  title: 'Miscues (${d.miscues.where((m) => m.counts).length})${passage == null ? '' : ' · tap a word'}',
-                  icon: Icons.spellcheck,
-                  children: [
-                    if (passage?.motivation != null)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Text(passage!.motivation!,
-                            style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
-                      ),
-                    const _Legend(),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        for (var i = 0; i < words.length; i++)
-                          _WordTarget(
-                            word: words[i],
-                            miscue: byWord[i],
-                            held: _held[i],
-                            // Last word of a one-minute reading; a saved miscue opens the drawer;
-                            // any other word is marked live (no drawer, no save).
-                            onTap: _saving ? null : () => d.timer?.minuteEndNeeded == true
-                                ? _minuteEnd(i)
-                                : byWord[i] != null
-                                    ? _word(i, words[i], byWord[i])
-                                    : _tapHeld(i),
-                          ),
-                      ],
-                    ),
-                    if (d.miscues.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      const Divider(),
-                      for (final m in d.miscues)
-                        ListRow(
-                          leading: IconBadge(
-                            m.selfCorrected ? Icons.undo : Icons.close,
-                            size: 32,
-                            background: m.selfCorrected ? colors.tertiaryContainer : colors.errorContainer,
-                            foreground: m.selfCorrected ? colors.onTertiaryContainer : colors.onErrorContainer,
-                          ),
-                          // Imported miscues have no word position: listed, not tappable.
-                          title: '${_miscueWhere(m.wordIndex, words)}: ${m.type.label}'
-                              '${m.spokenText == null ? '' : ' (said “${m.spokenText}”)'}${m.selfCorrected ? ' · self-corrected' : ''}',
-                          onTap: m.wordIndex != null && m.wordIndex! < words.length
-                              ? () => _word(m.wordIndex!, words[m.wordIndex!], m)
-                              : null,
-                        ),
-                    ],
-                  ],
-                );
-          final held = !r.method.isOral || _held.isEmpty
+
+          final heldCard = !r.method.isOral || _held.isEmpty
               ? null
               : HeldMiscuesCard(
                   marks: _held.values.toList(),
@@ -462,58 +765,717 @@ class _PhilIriReadingScreenState extends State<PhilIriReadingScreen> {
                   onChanged: () => setState(() {}),
                   onSave: () => _saveHeld(words, oneMinute ? r.wordsRead : null),
                 );
-          final observations = SectionCard(
-            title: 'Observations',
-            icon: Icons.visibility_outlined,
-            children: [_Observations(value: r.observation, onChanged: _observe)],
+
+          final safeQuestionPage = d.questions.isEmpty
+              ? 0
+              : _questionPage.clamp(0, d.questions.length - 1);
+
+          final scoringPanel = _RightScoringPanel(
+            activeTab: activeTab,
+            onTabChanged: (t) => setState(() => _rightTab = t),
+            questions: d.questions,
+            questionIndex: safeQuestionPage,
+            onQuestionChanged: (idx) => setState(() => _questionPage = idx),
+            answers: d.answers,
+            imported: imported,
+            importedCorrect: r.importedCorrect,
+            observation: r.observation,
+            onAnswer: _answer,
+            onObserve: _observe,
+            unsavedCount: _held.length,
+            saving: _saving,
+            onSaveReading: () => _saveReading(words, oneMinute ? r.wordsRead : null),
           );
-          final comprehension = d.questions.isEmpty
-              ? null
-              : SectionCard(
-                  title: 'Comprehension',
-                  icon: Icons.quiz_outlined,
-                  // Imported from the workbook: a count over the passage's
-                  // questions (the total the score uses), no answers to list.
-                  children: imported
-                      ? [Text('Comprehension: ${r.importedCorrect}/${d.questions.length} (imported, no per-question answers)')]
-                      : [
-                    for (var i = 0; i < d.questions.length; i++) ...[
-                      if (i > 0) const Divider(),
-                      _QuestionTile(
-                        question: d.questions[i],
-                        answer: d.answers.where((a) => a.questionId == d.questions[i].id).firstOrNull,
-                        onAnswer: (chosen, lb) => _answer(d.questions[i], chosen, lb),
-                      ),
+
+          return LayoutBuilder(
+            builder: (context, c) {
+              if (c.maxWidth >= 1000) {
+                // Desktop: full-width compact timer bar on top, then 58% Left Passage / 42% Right Scoring Panel.
+                return PageBody(
+                  maxWidth: 1320,
+                  children: [
+                    topBar,
+                    if (minuteBanner != null) ...[
+                      const SizedBox(height: 12),
+                      minuteBanner,
                     ],
+                    const SizedBox(height: 14),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          flex: 58,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              passagePane,
+                              if (heldCard != null) ...[
+                                const SizedBox(height: 14),
+                                heldCard,
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          flex: 42,
+                          child: scoringPanel,
+                        ),
+                      ],
+                    ),
                   ],
                 );
-          final noResult = d.resultNote == null
-              ? null
-              : const NoticeBanner('No result yet.', icon: Icons.hourglass_empty, tone: StatusTone.neutral);
-          return LayoutBuilder(builder: (context, c) {
-            // Wide: the passage and its miscues left, observations and answers right.
-            if (c.maxWidth >= 1000) {
-              Widget column(List<Widget?> items) {
-                final list = items.whereType<Widget>().toList();
-                return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  for (var i = 0; i < list.length; i++) ...[if (i > 0) const SizedBox(height: 16), list[i]],
-                ]);
               }
 
+              // Phone / narrow: single scroll flow preserving scroll stability during live marking.
               return PageBody(
-                maxWidth: 1280,
                 children: [
-                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Expanded(flex: 3, child: column([summary, result, noResult, miscues, held])),
-                    const SizedBox(width: 16),
-                    Expanded(flex: 2, child: column([observations, comprehension])),
-                  ]),
+                  topBar,
+                  ?minuteBanner,
+                  passagePane,
+                  ?heldCard,
+                  scoringPanel,
                 ],
               );
-            }
-            return PageBody(children: [summary, ?result, ?noResult, ?miscues, ?held, observations, ?comprehension]);
-          });
+            },
+          );
         },
+      ),
+    );
+  }
+}
+
+// ---- Top Compact Timer & Counter Bar ----
+
+class _ReadingTopBar extends StatelessWidget {
+  final String passageTitle;
+  final String headerMeta;
+  final PhilIriReading reading;
+  final PhilIriTimerState? timer;
+  final bool oneMinute;
+  final int countedMiscues;
+  final bool canManualTime;
+  final PhilIriPassageResult? result;
+  final String? resultNote;
+  final VoidCallback onTimerChanged;
+  final VoidCallback onManualTime;
+  final String? passageMissingNote;
+
+  const _ReadingTopBar({
+    required this.passageTitle,
+    required this.headerMeta,
+    required this.reading,
+    required this.timer,
+    required this.oneMinute,
+    required this.countedMiscues,
+    required this.canManualTime,
+    required this.result,
+    required this.resultNote,
+    required this.onTimerChanged,
+    required this.onManualTime,
+    required this.passageMissingNote,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final res = result;
+
+    final timeValue = oneMinute
+        ? (reading.wordsRead?.toString() ?? 'Not yet')
+        : (reading.readingSeconds == null ? 'Not yet' : '${reading.readingSeconds} s');
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLowest,
+        borderRadius: BorderRadius.circular(BasaRadius.large),
+        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.7)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.auto_stories_outlined, size: 18, color: colors.primary),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      [passageTitle, if (headerMeta.isNotEmpty) headerMeta].join(' · '),
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: colors.onSurface,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  StatusChip(readingMethodLabel(reading.method), shrink: true),
+                  if (canManualTime)
+                    OutlinedButton.icon(
+                      onPressed: onManualTime,
+                      icon: const Icon(Icons.edit_calendar_outlined, size: 17),
+                      label: const Text('Enter the time'),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 38),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          if (passageMissingNote != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              passageMissingNote!,
+              style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+            ),
+          ],
+          const SizedBox(height: 12),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final wide = constraints.maxWidth >= 780;
+              final timerWidget = timer == null
+                  ? null
+                  : _TimerBar(
+                      readingId: reading.id!,
+                      state: timer!,
+                      oneMinute: oneMinute,
+                      header: headerMeta,
+                      onChanged: onTimerChanged,
+                      typed: timer!.events.isNotEmpty
+                          ? null
+                          : oneMinute
+                          ? (reading.wordsRead == null ? null : '${reading.wordsRead} words')
+                          : (reading.readingSeconds == null ? null : '${reading.readingSeconds} s'),
+                    );
+
+              final counters = Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  _MiniCounter(
+                    icon: Icons.timer_outlined,
+                    label: oneMinute ? 'Words read' : 'Time',
+                    value: timeValue,
+                  ),
+                  if (reading.method.isOral)
+                    _MiniCounter(
+                      icon: Icons.spellcheck_rounded,
+                      label: 'Miscues',
+                      value: '$countedMiscues',
+                    ),
+                  if (res != null)
+                    _LiveResultPill(result: res)
+                  else if (resultNote != null)
+                    const StatusChip('No result yet', tone: StatusTone.neutral, shrink: true),
+                ],
+              );
+
+              if (wide && timerWidget != null) {
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Flexible(flex: 3, child: timerWidget),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      flex: 2,
+                      child: Align(alignment: Alignment.centerRight, child: counters),
+                    ),
+                  ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ?timerWidget,
+                  if (timerWidget != null) const SizedBox(height: 10),
+                  counters,
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MiniCounter extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String value;
+
+  const _MiniCounter({
+    required this.icon,
+    required this.label,
+    required this.value,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(BasaRadius.small),
+        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.6)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 16, color: colors.primary),
+          const SizedBox(width: 8),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
+              ),
+              Text(
+                value,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LiveResultPill extends StatelessWidget {
+  final PhilIriPassageResult result;
+  const _LiveResultPill({required this.result});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final parts = <String>[
+      if (!result.silent && result.wordReadingPercent != null) '${result.wordReadingPercent}% acc',
+      if (result.wordsPerMinute != null) '${result.wordsPerMinute!.round()} WPM',
+      if (result.comprehensionPercent != null) 'Comp ${result.comprehensionPercent}%',
+    ];
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(BasaRadius.small),
+        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.6)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          StatusChip(result.profile.label, tone: philIriLevelTone(result.profile), shrink: true),
+          if (parts.isNotEmpty) ...[
+            const SizedBox(height: 3),
+            Text(
+              parts.join(' · '),
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: colors.onSurfaceVariant,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+// ---- Right Pane: Elevated Scoring Deck (Paginated Comprehension & Observations) ----
+
+class _RightScoringPanel extends StatelessWidget {
+  final _RightPaneTab activeTab;
+  final ValueChanged<_RightPaneTab> onTabChanged;
+  final List<PhilIriQuestion> questions;
+  final int questionIndex;
+  final ValueChanged<int> onQuestionChanged;
+  final List<PhilIriAnswer> answers;
+  final bool imported;
+  final int? importedCorrect;
+  final PhilIriObservation observation;
+  final void Function(PhilIriQuestion q, String? chosen, bool lookedBack) onAnswer;
+  final ValueChanged<PhilIriObservation> onObserve;
+  final int unsavedCount;
+  final bool saving;
+  final VoidCallback onSaveReading;
+
+  const _RightScoringPanel({
+    required this.activeTab,
+    required this.onTabChanged,
+    required this.questions,
+    required this.questionIndex,
+    required this.onQuestionChanged,
+    required this.answers,
+    required this.imported,
+    required this.importedCorrect,
+    required this.observation,
+    required this.onAnswer,
+    required this.onObserve,
+    required this.unsavedCount,
+    required this.saving,
+    required this.onSaveReading,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final obsCount = observation.labels.length;
+    final hasQuestions = questions.isNotEmpty;
+    final answerByQuestion = {for (final a in answers) a.questionId: a};
+    final activeQuestion = hasQuestions ? questions[questionIndex] : null;
+    final progressRatio = hasQuestions ? (answers.length / questions.length).clamp(0.0, 1.0) : 0.0;
+
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(BasaRadius.large),
+        boxShadow: [
+          BoxShadow(
+            color: colors.shadow.withValues(alpha: 0.08),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Material(
+        color: colors.surfaceContainerLow,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(BasaRadius.large),
+          side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.55)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+              child: SegmentedButton<_RightPaneTab>(
+                selected: {activeTab},
+                showSelectedIcon: false,
+                onSelectionChanged: (set) => onTabChanged(set.first),
+                segments: [
+                  ButtonSegment<_RightPaneTab>(
+                    value: _RightPaneTab.comprehension,
+                    icon: const Icon(Icons.quiz_outlined, size: 17),
+                    label: Text(
+                      hasQuestions ? 'Comprehension (${answers.length}/${questions.length})' : 'Comprehension',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  ButtonSegment<_RightPaneTab>(
+                    value: _RightPaneTab.observations,
+                    icon: const Icon(Icons.visibility_outlined, size: 17),
+                    label: Text(
+                      obsCount > 0 ? 'Observations ($obsCount)' : 'Observations',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Divider(height: 1, thickness: 1, color: colors.outlineVariant.withValues(alpha: 0.5)),
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 180),
+                child: activeTab == _RightPaneTab.comprehension
+                    ? KeyedSubtree(
+                        key: const ValueKey<String>('tab-comprehension'),
+                        child: !hasQuestions
+                            ? const EmptyNote(
+                                'This passage has no comprehension questions.',
+                                icon: Icons.quiz_outlined,
+                              )
+                            : imported
+                            ? Material(
+                                color: colors.surfaceContainerLowest,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(BasaRadius.medium),
+                                  side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.55)),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(16),
+                                  child: Text(
+                                    'Comprehension: $importedCorrect/${questions.length} (imported, no per-question answers)',
+                                    style: theme.textTheme.bodyMedium,
+                                  ),
+                                ),
+                              )
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  // Progress & quick-jump question navigator
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(
+                                        'Question ${questionIndex + 1} of ${questions.length}',
+                                        style: theme.textTheme.labelLarge?.copyWith(
+                                          fontWeight: FontWeight.w800,
+                                          color: colors.onSurface,
+                                          fontFeatures: const [FontFeature.tabularFigures()],
+                                        ),
+                                      ),
+                                      Text(
+                                        '${answers.length} of ${questions.length} answered',
+                                        style: theme.textTheme.labelSmall?.copyWith(
+                                          color: colors.onSurfaceVariant,
+                                          fontWeight: FontWeight.w600,
+                                          fontFeatures: const [FontFeature.tabularFigures()],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 6),
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(4),
+                                    child: LinearProgressIndicator(
+                                      value: progressRatio,
+                                      minHeight: 5,
+                                      backgroundColor: colors.surfaceContainerHighest,
+                                      color: colors.primary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: [
+                                      for (var i = 0; i < questions.length; i++)
+                                        _QuestionStepPill(
+                                          key: ValueKey<String>('comp-step-${i + 1}'),
+                                          number: i + 1,
+                                          active: i == questionIndex,
+                                          answer: answerByQuestion[questions[i].id],
+                                          onTap: () => onQuestionChanged(i),
+                                        ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 14),
+                                  AnimatedSwitcher(
+                                    duration: const Duration(milliseconds: 160),
+                                    child: KeyedSubtree(
+                                      key: ValueKey<int>(activeQuestion!.id ?? questionIndex),
+                                      child: _QuestionTile(
+                                        question: activeQuestion,
+                                        answer: answerByQuestion[activeQuestion.id],
+                                        onAnswer: (chosen, lb) => onAnswer(activeQuestion, chosen, lb),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: OutlinedButton.icon(
+                                          onPressed: questionIndex > 0
+                                              ? () => onQuestionChanged(questionIndex - 1)
+                                              : null,
+                                          icon: const Icon(Icons.arrow_back_rounded, size: 17),
+                                          label: const Text('Previous'),
+                                          style: OutlinedButton.styleFrom(
+                                            minimumSize: const Size(0, 40),
+                                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: FilledButton.tonalIcon(
+                                          onPressed: questionIndex + 1 < questions.length
+                                              ? () => onQuestionChanged(questionIndex + 1)
+                                              : null,
+                                          iconAlignment: IconAlignment.end,
+                                          icon: const Icon(Icons.arrow_forward_rounded, size: 17),
+                                          label: const Text('Next'),
+                                          style: FilledButton.styleFrom(
+                                            minimumSize: const Size(0, 40),
+                                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                      )
+                    : KeyedSubtree(
+                        key: const ValueKey<String>('tab-observations'),
+                        child: Material(
+                          color: colors.surfaceContainerLowest,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(BasaRadius.medium),
+                            side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.55)),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            child: _Observations(value: observation, onChanged: onObserve),
+                          ),
+                        ),
+                      ),
+              ),
+            ),
+            Divider(height: 1, thickness: 1, color: colors.outlineVariant.withValues(alpha: 0.5)),
+            Container(
+              color: colors.surfaceContainerLowest,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        unsavedCount > 0 ? Icons.pending_outlined : Icons.check_circle_outline_rounded,
+                        size: 16,
+                        color: unsavedCount > 0 ? colors.secondary : colors.tertiary,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        unsavedCount > 0
+                            ? '$unsavedCount unsaved ${unsavedCount == 1 ? 'mark' : 'marks'}'
+                            : 'All changes saved',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: colors.onSurfaceVariant,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                  FilledButton.icon(
+                    onPressed: saving ? null : onSaveReading,
+                    icon: saving
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.save_outlined, size: 18),
+                    label: Text(saving ? 'Saving…' : 'Save reading'),
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(0, 40),
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _QuestionStepPill extends StatelessWidget {
+  final int number;
+  final bool active;
+  final PhilIriAnswer? answer;
+  final VoidCallback onTap;
+
+  const _QuestionStepPill({
+    super.key,
+    required this.number,
+    required this.active,
+    required this.answer,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final answered = answer != null;
+    final correct = answer?.isCorrect == true;
+
+    final Color bg;
+    final Color fg;
+    final Color border;
+    if (active) {
+      bg = colors.primary;
+      fg = colors.onPrimary;
+      border = colors.primary;
+    } else if (answered && correct) {
+      bg = colors.tertiaryContainer;
+      fg = colors.onTertiaryContainer;
+      border = colors.tertiary.withValues(alpha: 0.6);
+    } else if (answered) {
+      bg = colors.errorContainer.withValues(alpha: 0.75);
+      fg = colors.onErrorContainer;
+      border = colors.error.withValues(alpha: 0.55);
+    } else {
+      bg = colors.surfaceContainerLowest;
+      fg = colors.onSurfaceVariant;
+      border = colors.outlineVariant.withValues(alpha: 0.75);
+    }
+
+    return Material(
+      color: bg,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(color: border, width: active ? 1.5 : 1),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '$number',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: fg,
+                  fontWeight: FontWeight.w800,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              if (answered && !active) ...[
+                const SizedBox(width: 4),
+                Icon(
+                  correct ? Icons.check_rounded : Icons.close_rounded,
+                  size: 13,
+                  color: fg,
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -530,8 +1492,14 @@ class _TimerBar extends StatefulWidget {
   final String header;
   final VoidCallback onChanged;
   final String? typed;
-  const _TimerBar(
-      {required this.readingId, required this.state, required this.oneMinute, required this.header, required this.onChanged, this.typed});
+  const _TimerBar({
+    required this.readingId,
+    required this.state,
+    required this.oneMinute,
+    required this.header,
+    required this.onChanged,
+    this.typed,
+  });
 
   @override
   State<_TimerBar> createState() => _TimerBarState();
@@ -568,7 +1536,9 @@ class _TimerBarState extends State<_TimerBar> {
 
   void _sync() {
     _tick?.cancel();
-    _tick = _s.status == PhilIriTimerStatus.running ? Timer.periodic(const Duration(seconds: 1), (_) => _refresh()) : null;
+    _tick = _s.status == PhilIriTimerStatus.running
+        ? Timer.periodic(const Duration(seconds: 1), (_) => _refresh())
+        : null;
   }
 
   Future<void> _refresh() async {
@@ -595,7 +1565,13 @@ class _TimerBarState extends State<_TimerBar> {
   Future<void> _start() async {
     final typed = widget.typed;
     if (typed != null &&
-        (!await confirm(context, title: 'Start the timer?', body: 'This replaces the typed time ($typed).', action: 'Start') || !mounted)) {
+        (!await confirm(
+              context,
+              title: 'Start the timer?',
+              body: 'This replaces the typed time ($typed).',
+              action: 'Start',
+            ) ||
+            !mounted)) {
       return;
     }
     await _act((vm) => vm.startTimer(widget.readingId));
@@ -608,7 +1584,12 @@ class _TimerBarState extends State<_TimerBar> {
   }
 
   Future<void> _restart() async {
-    if (!await confirm(context, title: 'Time this reading again?', body: 'The first timing stays in the record.', action: 'Restart')) {
+    if (!await confirm(
+      context,
+      title: 'Time this reading again?',
+      body: 'The first timing stays in the record.',
+      action: 'Restart',
+    )) {
       return;
     }
     if (mounted) await _act((vm) => vm.resetTimer(widget.readingId));
@@ -631,43 +1612,101 @@ class _TimerBarState extends State<_TimerBar> {
     };
     final buttons = switch (_s.status) {
       PhilIriTimerStatus.none => [
-          FilledButton.icon(onPressed: _start, icon: const Icon(Icons.play_arrow), label: const Text('Start')),
-        ],
+        FilledButton.icon(
+          onPressed: _start,
+          icon: const Icon(Icons.play_arrow_rounded),
+          label: const Text('Start'),
+          style: FilledButton.styleFrom(minimumSize: const Size(0, 42)),
+        ),
+      ],
       PhilIriTimerStatus.running => [
-          FilledButton.tonalIcon(onPressed: () => _act((vm) => vm.pauseTimer(id)), icon: const Icon(Icons.pause), label: const Text('Pause')),
-          // A one-minute reading stops by itself at 60 s.
-          if (!widget.oneMinute)
-            FilledButton.icon(onPressed: () => _act((vm) => vm.stopTimer(id)), icon: const Icon(Icons.stop), label: const Text('Stop')),
-        ],
+        FilledButton.tonalIcon(
+          onPressed: () => _act((vm) => vm.pauseTimer(id)),
+          icon: const Icon(Icons.pause_rounded),
+          label: const Text('Pause'),
+          style: FilledButton.styleFrom(minimumSize: const Size(0, 42)),
+        ),
+        // A one-minute reading stops by itself at 60 s.
+        if (!widget.oneMinute)
+          FilledButton.icon(
+            onPressed: () => _act((vm) => vm.stopTimer(id)),
+            icon: const Icon(Icons.stop_rounded),
+            label: const Text('Stop'),
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 42)),
+          ),
+      ],
       PhilIriTimerStatus.paused => [
-          FilledButton.tonalIcon(onPressed: () => _act((vm) => vm.resumeTimer(id)), icon: const Icon(Icons.play_arrow), label: const Text('Resume')),
-          if (!widget.oneMinute)
-            FilledButton.icon(onPressed: () => _act((vm) => vm.stopTimer(id)), icon: const Icon(Icons.stop), label: const Text('Stop')),
-        ],
+        FilledButton.tonalIcon(
+          onPressed: () => _act((vm) => vm.resumeTimer(id)),
+          icon: const Icon(Icons.play_arrow_rounded),
+          label: const Text('Resume'),
+          style: FilledButton.styleFrom(minimumSize: const Size(0, 42)),
+        ),
+        if (!widget.oneMinute)
+          FilledButton.icon(
+            onPressed: () => _act((vm) => vm.stopTimer(id)),
+            icon: const Icon(Icons.stop_rounded),
+            label: const Text('Stop'),
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 42)),
+          ),
+      ],
       PhilIriTimerStatus.stopped => [
-          OutlinedButton.icon(onPressed: _restart, icon: const Icon(Icons.replay), label: const Text('Restart')),
-        ],
+        OutlinedButton.icon(
+          onPressed: _restart,
+          icon: const Icon(Icons.replay_rounded),
+          label: const Text('Restart'),
+          style: OutlinedButton.styleFrom(minimumSize: const Size(0, 42)),
+        ),
+      ],
     };
+
     return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(color: colors.surfaceContainerHigh, borderRadius: BorderRadius.circular(12)),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(BasaRadius.medium),
+        border: Border.all(
+          color: _s.status == PhilIriTimerStatus.running
+              ? colors.primary.withValues(alpha: 0.6)
+              : colors.outlineVariant.withValues(alpha: 0.6),
+        ),
+      ),
       child: Wrap(
-        spacing: 12,
+        spacing: 14,
         runSpacing: 8,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-            if (widget.header.isNotEmpty)
-              Text(widget.header, style: theme.textTheme.labelMedium?.copyWith(color: colors.onSurfaceVariant)),
-            Text(_clock(_s.elapsed), style: theme.textTheme.headlineMedium?.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
-            Text(statusLabel, style: theme.textTheme.labelLarge),
-            if (widget.oneMinute && _s.status != PhilIriTimerStatus.stopped)
-              Text('Stops automatically at 01:00',
-                  style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant)),
-            if (_s.events.isNotEmpty)
-              Text(_s.timedInBasa ? 'Timed in BASA' : 'Time typed in',
-                  style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant)),
-          ]),
+          Wrap(
+            spacing: 10,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                _clock(_s.elapsed),
+                style: theme.textTheme.headlineMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(statusLabel, style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700)),
+                  if (widget.oneMinute && _s.status != PhilIriTimerStatus.stopped)
+                    Text(
+                      'Stops automatically at 01:00',
+                      style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
+                    ),
+                  if (_s.events.isNotEmpty)
+                    Text(
+                      _s.timedInBasa ? 'Timed in BASA' : 'Time typed in',
+                      style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
+                    ),
+                ],
+              ),
+            ],
+          ),
           ...buttons,
         ],
       ),
@@ -675,14 +1714,22 @@ class _TimerBarState extends State<_TimerBar> {
   }
 }
 
-/// One passage word, a comfortable tap target, tinted when it has a miscue.
+/// One passage word: flows like clean book prose when unmarked, and pops as
+/// a tactile semantic pill when marked as a miscue, self-correction, or flag.
 class _WordTarget extends StatelessWidget {
   final String word;
   final PhilIriMiscue? miscue;
   /// Marked during the reading, not saved yet.
   final HeldMiscue? held;
+  final bool isLastWordRead;
   final VoidCallback? onTap;
-  const _WordTarget({required this.word, required this.miscue, this.held, required this.onTap});
+  const _WordTarget({
+    required this.word,
+    required this.miscue,
+    this.held,
+    this.isLastWordRead = false,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -692,64 +1739,120 @@ class _WordTarget extends StatelessWidget {
     final h = held;
     final marked = m != null || h != null;
     final selfCorrected = m?.selfCorrected ?? h?.selfCorrected ?? false;
-    final (bg, fg, border) = !marked
-        ? (colors.surfaceContainerLowest, colors.onSurface, colors.outlineVariant)
-        : selfCorrected
-        ? (colors.tertiaryContainer, colors.onTertiaryContainer, colors.tertiary)
-        : (colors.errorContainer, colors.onErrorContainer, colors.error);
-    // Not saved yet: a thick primary outline (the legend says what it means).
-    final side = h != null ? BorderSide(color: colors.primary, width: 3) : BorderSide(color: border);
+
+    final Color bg;
+    final Color fg;
+    final BorderSide side;
+
+    if (!marked && !isLastWordRead) {
+      bg = Colors.transparent;
+      fg = colors.onSurface;
+      side = BorderSide.none;
+    } else if (!marked && isLastWordRead) {
+      bg = colors.tertiaryContainer.withValues(alpha: 0.45);
+      fg = colors.onTertiaryContainer;
+      side = BorderSide(color: colors.tertiary, width: 1.5);
+    } else if (selfCorrected) {
+      bg = colors.secondaryContainer;
+      fg = colors.onSecondaryContainer;
+      side = h != null
+          ? BorderSide(color: colors.primary, width: 2.5)
+          : BorderSide(color: colors.secondary.withValues(alpha: 0.7));
+    } else {
+      bg = colors.errorContainer;
+      fg = colors.onErrorContainer;
+      side = h != null
+          ? BorderSide(color: colors.primary, width: 2.5)
+          : BorderSide(color: colors.error.withValues(alpha: 0.75));
+    }
+
     final target = Material(
-        color: bg,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: side),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(10),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              child: Text(
-                word,
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodyLarge?.copyWith(
-                  color: fg,
-                  fontWeight: marked ? FontWeight.w600 : null,
-                  decoration: marked && !selfCorrected ? TextDecoration.lineThrough : null,
-                  decorationColor: fg,
+      color: bg,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8), side: side),
+      child: InkWell(
+        onTap: onTap,
+        hoverColor: colors.surfaceContainerHigh.withValues(alpha: 0.7),
+        borderRadius: BorderRadius.circular(8),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 9),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  word,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodyLarge?.copyWith(
+                    fontSize: 18,
+                    height: 1.35,
+                    color: fg,
+                    fontWeight: marked || isLastWordRead ? FontWeight.w700 : FontWeight.w400,
+                    decoration: marked && !selfCorrected ? TextDecoration.lineThrough : null,
+                    decorationColor: fg,
+                  ),
                 ),
-              ),
+                if (isLastWordRead) ...[
+                  const SizedBox(width: 5),
+                  Icon(Icons.flag_rounded, size: 15, color: colors.tertiary),
+                ],
+              ],
             ),
           ),
         ),
-      );
+      ),
+    );
     return m == null ? target : Tooltip(message: m.type.label, child: target);
   }
 }
 
-/// What the word colours mean.
+/// Clean color-key legend for word states.
 class _Legend extends StatelessWidget {
-  const _Legend();
+  final bool showLastWord;
+  const _Legend({this.showLastWord = false});
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    Widget item(String label, Color bg, Color border) => Row(mainAxisSize: MainAxisSize.min, children: [
-      Container(
-        width: 16,
-        height: 16,
-        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(4), border: Border.all(color: border)),
-      ),
-      const SizedBox(width: 6),
-      Flexible(child: Text(label, style: theme.textTheme.labelMedium?.copyWith(color: colors.onSurfaceVariant))),
-    ]);
-    return Wrap(spacing: 16, runSpacing: 8, children: [
-      item('Not marked', colors.surfaceContainerLowest, colors.outlineVariant),
-      item('Miscue (counted)', colors.errorContainer, colors.error),
-      item('Self-corrected', colors.tertiaryContainer, colors.tertiary),
-      item('Marked, not saved yet', colors.surfaceContainerLowest, colors.primary),
-    ]);
+
+    Widget item(String label, Color bg, Color border, {IconData? icon}) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 14,
+          height: 14,
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(color: border, width: 1.5),
+          ),
+          child: icon == null ? null : Icon(icon, size: 10, color: border),
+        ),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            label,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: colors.onSurfaceVariant,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
+    );
+
+    return Wrap(
+      spacing: 14,
+      runSpacing: 6,
+      children: [
+        item('Not marked', colors.surfaceContainerLowest, colors.outlineVariant),
+        item('Miscue', colors.errorContainer, colors.error),
+        item('Self-corrected', colors.secondaryContainer, colors.secondary),
+        if (showLastWord)
+          item('Last word read', colors.tertiaryContainer, colors.tertiary, icon: Icons.flag_rounded),
+      ],
+    );
   }
 }
 
@@ -798,10 +1901,18 @@ class _MiscueDrawerState extends State<_MiscueDrawer> {
               const SizedBox(height: 12),
               Text('Choose a miscue type', style: theme.textTheme.titleSmall),
               const SizedBox(height: 6),
-              Wrap(spacing: 6, runSpacing: 6, children: [
-                for (final t in PhilIriMiscueType.values)
-                  ChoiceChip(label: Text(t.label), selected: _type == t, onSelected: (_) => setState(() => _type = t)),
-              ]),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final t in PhilIriMiscueType.values)
+                    ChoiceChip(
+                      label: Text(t.label),
+                      selected: _type == t,
+                      onSelected: (_) => setState(() => _type = t),
+                    ),
+                ],
+              ),
               if (type == PhilIriMiscueType.insertion)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
@@ -811,7 +1922,10 @@ class _MiscueDrawerState extends State<_MiscueDrawer> {
                   ),
                 ),
               const SizedBox(height: 12),
-              TextField(controller: _spoken, decoration: const InputDecoration(labelText: 'What the learner said (optional)')),
+              TextField(
+                controller: _spoken,
+                decoration: const InputDecoration(labelText: 'What the learner said (optional)'),
+              ),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
                 value: _self,
@@ -882,69 +1996,203 @@ class _Observations extends StatelessWidget {
       title: Text(label),
       onChanged: (x) => onChanged(set(x ?? false)),
     );
-    return Column(children: [
-      box('Does word-by-word reading', o.wordByWord, (x) => copy(a: x)),
-      box('Lacks expression; monotonous tone', o.lacksExpression, (x) => copy(b: x)),
-      box('Voice is hardly audible', o.voiceInaudible, (x) => copy(c: x)),
-      box('Disregards punctuation', o.disregardsPunctuation, (x) => copy(d: x)),
-      box('Points to each word with finger', o.pointsToWords, (x) => copy(e: x)),
-      box('Employs little or no method of analysis', o.littleAnalysis, (x) => copy(f: x)),
-    ]);
+    return Column(
+      children: [
+        box('Does word-by-word reading', o.wordByWord, (x) => copy(a: x)),
+        box('Lacks expression; monotonous tone', o.lacksExpression, (x) => copy(b: x)),
+        box('Voice is hardly audible', o.voiceInaudible, (x) => copy(c: x)),
+        box('Disregards punctuation', o.disregardsPunctuation, (x) => copy(d: x)),
+        box('Points to each word with finger', o.pointsToWords, (x) => copy(e: x)),
+        box('Employs little or no method of analysis', o.littleAnalysis, (x) => copy(f: x)),
+      ],
+    );
   }
 }
 
+/// Focused Comprehension Question Card with tactile letter-badge option tiles.
 class _QuestionTile extends StatelessWidget {
   final PhilIriQuestion question;
   final PhilIriAnswer? answer;
   final void Function(String? chosen, bool lookedBack) onAnswer;
   const _QuestionTile({required this.question, required this.answer, required this.onAnswer});
 
+  String? _questionTypeLabel(PhilIriQuestionType? t) => switch (t) {
+    PhilIriQuestionType.literal => 'Literal',
+    PhilIriQuestionType.inferential => 'Inferential',
+    PhilIriQuestionType.critical => 'Critical',
+    null => null,
+  };
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final a = answer;
     final letters = [for (var i = 0; i < question.choices.length; i++) String.fromCharCode(97 + i)];
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            LetterBadge('${question.questionNo}', size: 28),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                '${question.questionNo}. ${question.prompt}${question.questionType == null ? '' : ' (${question.questionType!.code})'}',
-                style: theme.textTheme.titleSmall,
+    final typeLabel = _questionTypeLabel(question.questionType);
+
+    Widget optionTile({
+      required String badge,
+      required String label,
+      required bool selected,
+      required VoidCallback onTap,
+    }) {
+      return Material(
+        color: selected ? colors.primaryContainer.withValues(alpha: 0.55) : colors.surfaceContainerLow,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(BasaRadius.medium),
+          side: BorderSide(
+            color: selected ? colors.primary : colors.outlineVariant.withValues(alpha: 0.55),
+            width: selected ? 1.5 : 1,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+            child: Row(
+              children: [
+                Container(
+                  width: 28,
+                  height: 28,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: selected ? colors.primary : colors.surfaceContainerLowest,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: selected ? colors.primary : colors.outlineVariant.withValues(alpha: 0.7),
+                    ),
+                  ),
+                  child: Text(
+                    badge,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      color: selected ? colors.onPrimary : colors.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: selected ? colors.onPrimaryContainer : colors.onSurface,
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+                if (selected) ...[
+                  const SizedBox(width: 8),
+                  Icon(Icons.check_circle_rounded, size: 19, color: colors.primary),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final dontKnowSelected = a != null && a.chosen == null;
+
+    return Material(
+      color: colors.surfaceContainerLowest,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(BasaRadius.medium),
+        side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.55)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: colors.primaryContainer,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        'Q${question.questionNo}',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: colors.onPrimaryContainer,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    if (typeLabel != null)
+                      StatusChip(typeLabel, tone: StatusTone.neutral, shrink: true),
+                  ],
+                ),
+                if (a != null)
+                  StatusChip(
+                    a.isCorrect ? 'Correct' : 'Wrong',
+                    tone: a.isCorrect ? StatusTone.good : StatusTone.bad,
+                    icon: a.isCorrect ? Icons.check_rounded : Icons.close_rounded,
+                    shrink: true,
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              question.prompt,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: colors.onSurface,
+                height: 1.4,
               ),
             ),
-          ]),
-          const SizedBox(height: 8),
-          Wrap(spacing: 6, runSpacing: 6, children: [
-            for (var i = 0; i < letters.length; i++)
-              ChoiceChip(
-                label: Text('${letters[i]}. ${question.choices[i]}'),
+            const SizedBox(height: 14),
+            for (var i = 0; i < letters.length; i++) ...[
+              if (i > 0) const SizedBox(height: 8),
+              optionTile(
+                badge: letters[i].toUpperCase(),
+                label: question.choices[i],
                 selected: a?.chosen == letters[i],
-                onSelected: (_) => onAnswer(letters[i], a?.lookedBack ?? false),
+                onTap: () => onAnswer(letters[i], a?.lookedBack ?? false),
               ),
-            ChoiceChip(
-              label: const Text("Doesn't know"),
-              selected: a != null && a.chosen == null,
-              onSelected: (_) => onAnswer(null, a?.lookedBack ?? false),
+            ],
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                ChoiceChip(
+                  label: const Text("Doesn't know"),
+                  avatar: Icon(
+                    Icons.help_outline_rounded,
+                    size: 16,
+                    color: dontKnowSelected ? colors.onPrimaryContainer : colors.onSurfaceVariant,
+                  ),
+                  selected: dontKnowSelected,
+                  onSelected: (_) => onAnswer(null, a?.lookedBack ?? false),
+                ),
+                if (a != null)
+                  FilterChip(
+                    label: const Text('Looked back'),
+                    selected: a.lookedBack,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (v) => onAnswer(a.chosen, v),
+                  ),
+              ],
             ),
-          ]),
-          if (a != null) ...[
-            const SizedBox(height: 8),
-            Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              StatusChip(
-                a.isCorrect ? 'Correct' : 'Wrong',
-                tone: a.isCorrect ? StatusTone.good : StatusTone.bad,
-                icon: a.isCorrect ? Icons.check : Icons.close,
-              ),
-              FilterChip(label: const Text('Looked back'), selected: a.lookedBack, onSelected: (v) => onAnswer(a.chosen, v)),
-            ]),
           ],
-        ],
+        ),
       ),
     );
   }
