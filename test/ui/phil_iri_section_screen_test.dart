@@ -258,9 +258,9 @@ void main() {
     // No muddy-brown "Results" button on learner cards.
     expect(find.text('Results'), findsNothing);
 
-    // Reading level pills rendered directly on learner cards.
+    // Reading level pills rendered directly on learner cards (and distribution legend).
     expect(find.text('Abad, Ana'), findsOneWidget);
-    expect(find.text('Independent'), findsOneWidget);
+    expect(find.text('Independent'), findsWidgets);
     expect(find.text('Bautista, Ben'), findsOneWidget);
 
     // Pagination (12 per page -> Showing 1–12 of 14).

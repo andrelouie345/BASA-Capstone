@@ -690,8 +690,8 @@ class _PhilIriReadingScreenState extends State<PhilIriReadingScreen> {
                                 const SizedBox(height: 16),
                               ],
                               Wrap(
-                                spacing: 2,
-                                runSpacing: 8,
+                                spacing: 1,
+                                runSpacing: 4,
                                 children: [
                                   for (var i = 0; i < words.length; i++)
                                     _WordTarget(
@@ -1311,7 +1311,7 @@ class _RightScoringPanel extends StatelessWidget {
                                       ),
                                       const SizedBox(width: 10),
                                       Expanded(
-                                        child: FilledButton.tonalIcon(
+                                        child: FilledButton.icon(
                                           onPressed: questionIndex + 1 < questions.length
                                               ? () => onQuestionChanged(questionIndex + 1)
                                               : null,
@@ -1319,6 +1319,9 @@ class _RightScoringPanel extends StatelessWidget {
                                           icon: const Icon(Icons.arrow_forward_rounded, size: 17),
                                           label: const Text('Next'),
                                           style: FilledButton.styleFrom(
+                                            backgroundColor: colors.primaryContainer,
+                                            foregroundColor: colors.onPrimaryContainer,
+                                            side: BorderSide(color: colors.primary.withValues(alpha: 0.45)),
                                             minimumSize: const Size(0, 40),
                                             padding: const EdgeInsets.symmetric(horizontal: 12),
                                           ),
@@ -1774,9 +1777,12 @@ class _WordTarget extends StatelessWidget {
         hoverColor: colors.surfaceContainerHigh.withValues(alpha: 0.7),
         borderRadius: BorderRadius.circular(8),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 44),
+          constraints: const BoxConstraints(minHeight: 40),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 9),
+            padding: EdgeInsets.symmetric(
+              horizontal: marked || isLastWordRead ? 7 : 4,
+              vertical: 6,
+            ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -2038,11 +2044,11 @@ class _QuestionTile extends StatelessWidget {
       required VoidCallback onTap,
     }) {
       return Material(
-        color: selected ? colors.primaryContainer.withValues(alpha: 0.55) : colors.surfaceContainerLow,
+        color: selected ? colors.primaryContainer.withValues(alpha: 0.6) : colors.surfaceContainer,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(BasaRadius.medium),
           side: BorderSide(
-            color: selected ? colors.primary : colors.outlineVariant.withValues(alpha: 0.55),
+            color: selected ? colors.primary : colors.outlineVariant.withValues(alpha: 0.75),
             width: selected ? 1.5 : 1,
           ),
         ),
@@ -2165,7 +2171,9 @@ class _QuestionTile extends StatelessWidget {
                 onTap: () => onAnswer(letters[i], a?.lookedBack ?? false),
               ),
             ],
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
+            Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.5)),
+            const SizedBox(height: 10),
             Wrap(
               spacing: 8,
               runSpacing: 8,
@@ -2174,6 +2182,8 @@ class _QuestionTile extends StatelessWidget {
               children: [
                 ChoiceChip(
                   label: const Text("Doesn't know"),
+                  selectedColor: colors.primaryContainer,
+                  checkmarkColor: colors.onPrimaryContainer,
                   avatar: Icon(
                     Icons.help_outline_rounded,
                     size: 16,
@@ -2186,6 +2196,8 @@ class _QuestionTile extends StatelessWidget {
                   FilterChip(
                     label: const Text('Looked back'),
                     selected: a.lookedBack,
+                    selectedColor: colors.primaryContainer,
+                    checkmarkColor: colors.onPrimaryContainer,
                     visualDensity: VisualDensity.compact,
                     onSelected: (v) => onAnswer(a.chosen, v),
                   ),

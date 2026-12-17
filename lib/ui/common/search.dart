@@ -114,7 +114,8 @@ class _SearchPickDialogState<T> extends State<_SearchPickDialog<T>> {
                 ),
               ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
+            Divider(height: 1, color: theme.colorScheme.outlineVariant.withValues(alpha: 0.6)),
             Flexible(
               child: shown.isEmpty
                   ? Padding(
@@ -123,20 +124,26 @@ class _SearchPickDialogState<T> extends State<_SearchPickDialog<T>> {
                     )
                   : ListView.builder(
                       shrinkWrap: true,
+                      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 10),
                       itemCount: shown.length,
-                      itemBuilder: (context, i) => ListTile(
-                        key: i == _highlight ? _highlightKey : null,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-                        selected: i == _highlight,
-                        selectedTileColor: theme.colorScheme.secondaryContainer,
-                        selectedColor: theme.colorScheme.onSecondaryContainer,
-                        title: Text(widget.label(shown[i])),
-                        onTap: () => Navigator.of(context).pop(shown[i]),
+                      itemBuilder: (context, i) => Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: ListTile(
+                          key: i == _highlight ? _highlightKey : null,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+                          selected: i == _highlight,
+                          selectedTileColor: theme.colorScheme.primaryContainer,
+                          selectedColor: theme.colorScheme.onPrimaryContainer,
+                          title: Text(widget.label(shown[i])),
+                          onTap: () => Navigator.of(context).pop(shown[i]),
+                        ),
                       ),
                     ),
             ),
+            Divider(height: 1, color: theme.colorScheme.outlineVariant.withValues(alpha: 0.6)),
             Padding(
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
               child: Align(
                 alignment: Alignment.centerRight,
                 child: TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),

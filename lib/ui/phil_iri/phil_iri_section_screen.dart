@@ -11,6 +11,7 @@
 //   sort selector, single-target clickable learner cards with semantic
 //   reading-level pills and pagination.
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/models/export_table.dart';
 import '../../core/models/phil_iri_assessment.dart';
@@ -270,16 +271,14 @@ class _PhilIriSectionScreenState extends State<PhilIriSectionScreen> {
       if (aHas != bHas) return aHas.compareTo(bHas);
       return _learnerFullName(a).toLowerCase().compareTo(_learnerFullName(b).toLowerCase());
     });
-    final student = await pickOne<Student>(
-      context,
-      title: 'Start a ${_round.label} session for',
-      options: ordered,
-      label: (s) {
-        final r = rowByStudent[s.id];
-        if (r == null || r.sessions.isEmpty) return '${studentLabel(s)} · Not assessed';
-        final label = r.profile?.label ?? philIriStatusLabel(r.latestSession!.status);
-        return '${studentLabel(s)} · $label';
-      },
+    final student = await showDialog<Student>(
+      context: context,
+      builder: (_) => _StartSessionPickerDialog(
+        round: _round,
+        section: section,
+        learners: ordered,
+        rowByStudent: rowByStudent,
+      ),
     );
     if (student == null || !mounted) return;
     await _startForStudent(section, student, askFirst: false);
@@ -645,9 +644,7 @@ class _PhilIriSectionScreenState extends State<PhilIriSectionScreen> {
                       debugPrint('PhilIriSectionScreen: learnerResults($sid): $e');
                     }
 
-                    final assessedInRound =
-                        hasAssessedProfile ||
-                        learnerSessions.any((a) => a.status != PhilIriStatus.inProgress);
+                    final assessedInRound = hasAssessedProfile;
 
                     rows.add(_LearnerRow(
                       student: s,
@@ -719,8 +716,23 @@ class _PhilIriSectionScreenState extends State<PhilIriSectionScreen> {
                             rowsToExport: filteredRows,
                           ),
                         ),
+                        primaryAction: FilledButton.icon(
+                          onPressed: sectionData.learners.isEmpty
+                              ? null
+                              : () => _startPicker(
+                                  section: currentSection,
+                                  learners: sectionData.learners,
+                                  rows: allRows,
+                                ),
+                          icon: const Icon(Icons.play_arrow_rounded, size: 19),
+                          label: Text('Start a ${_round.label} session'),
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(0, 42),
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                          ),
+                        ),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 14),
                       _PhilIriControlBar(
                         sections: scopedSections,
                         selected: currentSection,
@@ -736,16 +748,23 @@ class _PhilIriSectionScreenState extends State<PhilIriSectionScreen> {
                             : null,
                       ),
                       const SizedBox(height: 12),
-                      _PhilIriKpiStrip(
+                      _PhilIriOperationalStrip(
+                        round: _round,
                         totalLearners: totalLearners,
                         assessedCount: assessedCount,
+                        independentCount: independentCount,
+                        instructionalCount: instructionalCount,
+                        needsSupportCount: needsSupportCount,
                         sessionsHeld: sectionData.sessions.length,
                         finalizedSessions: finalizedSessions,
                         completedSessions: completedSessions,
                         inProgressSessions: inProgressSessions,
-                        needsSupportCount: needsSupportCount,
+                        onSelectFilter: (f) => setState(() {
+                          _filter = f;
+                          _page = 0;
+                        }),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 14),
                       _PhilIriRosterWorkspace(
                         round: _round,
                         searchController: _searchController,
@@ -779,13 +798,6 @@ class _PhilIriSectionScreenState extends State<PhilIriSectionScreen> {
                           _sortAscending = !_sortAscending;
                           _page = 0;
                         }),
-                        onStartSession: sectionData.learners.isEmpty
-                            ? null
-                            : () => _startPicker(
-                                section: currentSection,
-                                learners: sectionData.learners,
-                                rows: allRows,
-                              ),
                         body: AnimatedSwitcher(
                           duration: const Duration(milliseconds: 180),
                           child: KeyedSubtree(
@@ -821,83 +833,46 @@ class _PhilIriSectionScreenState extends State<PhilIriSectionScreen> {
                                       ],
                                     ),
                                   )
-                                : Padding(
-                                    padding: const EdgeInsets.all(14),
-                                    child: LayoutBuilder(
-                                      builder: (context, constraints) {
-                                        final twoCol = constraints.maxWidth >= 820;
-                                        const gap = 12.0;
-                                        if (!twoCol) {
-                                          return Column(
-                                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                                            children: [
-                                              for (var i = 0; i < pageRows.length; i++) ...[
-                                                if (i > 0) const SizedBox(height: 10),
-                                                _LearnerSessionTile(
-                                                  row: pageRows[i],
-                                                  round: _round,
-                                                  onOpenPrimary: () {
-                                                    final latest = pageRows[i].latestSession;
-                                                    if (latest?.id != null) {
-                                                      _openSession(latest!.id!);
-                                                    } else {
-                                                      _startForStudent(
-                                                        currentSection,
-                                                        pageRows[i].student,
-                                                        askFirst: true,
-                                                      );
-                                                    }
-                                                  },
-                                                  onOpenSession: _openSession,
-                                                  onOpenResults: () =>
-                                                      _openResults(pageRows[i].student, currentSection),
-                                                  onStartNew: () => _startForStudent(
-                                                    currentSection,
-                                                    pageRows[i].student,
-                                                    askFirst: true,
-                                                  ),
-                                                ),
-                                              ],
-                                            ],
-                                          );
-                                        }
-                                        final tileW = (constraints.maxWidth - gap) / 2;
-                                        return Wrap(
-                                          spacing: gap,
-                                          runSpacing: gap,
-                                          children: [
-                                            for (final r in pageRows)
-                                              SizedBox(
-                                                width: tileW,
-                                                child: _LearnerSessionTile(
-                                                  row: r,
-                                                  round: _round,
-                                                  onOpenPrimary: () {
-                                                    final latest = r.latestSession;
-                                                    if (latest?.id != null) {
-                                                      _openSession(latest!.id!);
-                                                    } else {
-                                                      _startForStudent(
-                                                        currentSection,
-                                                        r.student,
-                                                        askFirst: true,
-                                                      );
-                                                    }
-                                                  },
-                                                  onOpenSession: _openSession,
-                                                  onOpenResults: () =>
-                                                      _openResults(r.student, currentSection),
-                                                  onStartNew: () => _startForStudent(
-                                                    currentSection,
-                                                    r.student,
-                                                    askFirst: true,
-                                                  ),
-                                                ),
-                                              ),
-                                          ],
-                                        );
-                                      },
-                                    ),
+                                : Column(
+                                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                                    children: [
+                                      for (var i = 0; i < pageRows.length; i++) ...[
+                                        if (i > 0)
+                                          Divider(
+                                            height: 1,
+                                            thickness: 1,
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .outlineVariant
+                                                .withValues(alpha: 0.45),
+                                          ),
+                                        _LearnerRosterRow(
+                                          row: pageRows[i],
+                                          round: _round,
+                                          striped: i.isOdd,
+                                          onOpenPrimary: () {
+                                            final latest = pageRows[i].latestSession;
+                                            if (latest?.id != null) {
+                                              _openSession(latest!.id!);
+                                            } else {
+                                              _startForStudent(
+                                                currentSection,
+                                                pageRows[i].student,
+                                                askFirst: true,
+                                              );
+                                            }
+                                          },
+                                          onOpenSession: _openSession,
+                                          onOpenResults: () =>
+                                              _openResults(pageRows[i].student, currentSection),
+                                          onStartNew: () => _startForStudent(
+                                            currentSection,
+                                            pageRows[i].student,
+                                            askFirst: true,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
                                   ),
                           ),
                         ),
@@ -965,6 +940,7 @@ class _PhilIriHeader extends StatelessWidget {
   final int? selectedSchoolId;
   final ValueChanged<int?>? onSchoolChanged;
   final Widget? exportButton;
+  final Widget? primaryAction;
 
   const _PhilIriHeader({
     required this.hierarchy,
@@ -975,6 +951,7 @@ class _PhilIriHeader extends StatelessWidget {
     required this.selectedSchoolId,
     required this.onSchoolChanged,
     required this.exportButton,
+    this.primaryAction,
   });
 
   @override
@@ -985,7 +962,7 @@ class _PhilIriHeader extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final compact = constraints.maxWidth < 720;
+        final compact = constraints.maxWidth < 780;
 
         final heading = Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1003,88 +980,54 @@ class _PhilIriHeader extends StatelessWidget {
             const SizedBox(height: 4),
             Text(
               'Phil-IRI by section',
-              style: text.headlineSmall?.copyWith(
+              style: (compact ? text.headlineSmall : text.headlineMedium)?.copyWith(
                 fontWeight: FontWeight.w800,
                 color: colors.onSurface,
-                letterSpacing: -0.3,
+                letterSpacing: -0.4,
               ),
             ),
             const SizedBox(height: 2),
             Text(
               'Grades 4–10 · Oral Reading & Comprehension Sessions',
-              style: text.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+              style: text.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
             ),
           ],
         );
 
         final controls = Wrap(
-          spacing: 10,
+          spacing: 8,
           runSpacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             if (schools.isNotEmpty)
-              SizedBox(
-                width: compact ? 220 : 210,
-                child: DropdownButtonFormField<int?>(
-                  key: ValueKey<int?>(selectedSchoolId),
-                  initialValue: selectedSchoolId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'School',
-                    isDense: true,
-                    contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                    prefixIcon: Icon(Icons.account_balance_outlined, size: 18),
-                  ),
-                  items: [
-                    const DropdownMenuItem<int?>(
-                      value: null,
-                      child: Text('All schools', overflow: TextOverflow.ellipsis),
-                    ),
-                    for (final s in schools)
-                      DropdownMenuItem<int?>(
-                        value: s.id,
-                        child: Text(s.schoolName, overflow: TextOverflow.ellipsis),
-                      ),
-                  ],
-                  onChanged: onSchoolChanged,
-                ),
+              _PillMenuButton<int?>(
+                icon: Icons.account_balance_outlined,
+                label: selectedSchoolId == null
+                    ? 'All schools'
+                    : (schools.where((s) => s.id == selectedSchoolId).firstOrNull?.schoolName ?? 'School'),
+                items: [
+                  const _PillChoice<int?>(value: null, label: 'All schools'),
+                  for (final s in schools)
+                    if (s.id != null) _PillChoice<int?>(value: s.id, label: s.schoolName),
+                ],
+                selectedValue: selectedSchoolId,
+                onSelected: onSchoolChanged == null ? null : (v) => onSchoolChanged!(v),
               ),
-            if (years.isNotEmpty)
-              SizedBox(
-                width: 156,
-                child: DropdownButtonFormField<String>(
-                  key: ValueKey<String?>(activeYear),
-                  initialValue: activeYear,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'School year',
-                    isDense: true,
-                    contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                    prefixIcon: Icon(Icons.calendar_today_outlined, size: 16),
-                  ),
-                  items: [
-                    for (final y in years)
-                      DropdownMenuItem<String>(
-                        value: y,
-                        child: Text(y, overflow: TextOverflow.ellipsis),
-                      ),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) onYearChanged?.call(v);
-                  },
-                ),
+            if (years.isNotEmpty && activeYear != null)
+              _PillMenuButton<String>(
+                icon: Icons.calendar_today_outlined,
+                label: 'SY $activeYear',
+                items: [for (final y in years) _PillChoice<String>(value: y, label: 'SY $y')],
+                selectedValue: activeYear,
+                onSelected: onYearChanged == null ? null : (y) => onYearChanged!(y),
               ),
             ?exportButton,
+            ?primaryAction,
           ],
         );
 
-        return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-          decoration: BoxDecoration(
-            color: colors.surfaceContainerLowest,
-            borderRadius: BorderRadius.circular(BasaRadius.large),
-            border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.7)),
-          ),
+        return Padding(
+          padding: const EdgeInsets.only(top: 2, bottom: 2),
           child: compact
               ? Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1095,7 +1038,7 @@ class _PhilIriHeader extends StatelessWidget {
                   ],
                 )
               : Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Expanded(child: heading),
                     const SizedBox(width: 16),
@@ -1104,6 +1047,86 @@ class _PhilIriHeader extends StatelessWidget {
                 ),
         );
       },
+    );
+  }
+}
+
+class _PillChoice<T> {
+  final T value;
+  final String label;
+  const _PillChoice({required this.value, required this.label});
+}
+
+class _PillMenuButton<T> extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final List<_PillChoice<T>> items;
+  final T? selectedValue;
+  final ValueChanged<T>? onSelected;
+
+  const _PillMenuButton({
+    required this.icon,
+    required this.label,
+    required this.items,
+    required this.selectedValue,
+    required this.onSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+
+    return MenuAnchor(
+      menuChildren: [
+        for (final item in items)
+          MenuItemButton(
+            leadingIcon: Icon(
+              item.value == selectedValue ? Icons.check_rounded : icon,
+              size: 16,
+              color: item.value == selectedValue ? colors.primary : colors.onSurfaceVariant,
+            ),
+            onPressed: onSelected == null ? null : () => onSelected!(item.value),
+            child: Text(
+              item.label,
+              style: item.value == selectedValue
+                  ? theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700, color: colors.primary)
+                  : theme.textTheme.bodyMedium,
+            ),
+          ),
+      ],
+      builder: (context, controller, _) => OutlinedButton(
+        onPressed: onSelected == null ? null : () => controller.isOpen ? controller.close() : controller.open(),
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(0, 42),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          backgroundColor: colors.surfaceContainerLow,
+          side: BorderSide(color: controller.isOpen ? colors.primary : colors.outlineVariant),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(BasaRadius.medium)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 16, color: colors.primary),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              maxLines: 1,
+              softWrap: false,
+              style: theme.textTheme.labelLarge?.copyWith(
+                color: colors.onSurface,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(width: 4),
+            Icon(
+              controller.isOpen ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded,
+              size: 18,
+              color: colors.onSurfaceVariant,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1163,147 +1186,156 @@ class _PhilIriControlBar extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(BasaRadius.medium),
-        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.65)),
-      ),
-      child: Wrap(
-        spacing: 12,
-        runSpacing: 10,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        alignment: WrapAlignment.spaceBetween,
-        children: [
-          Wrap(
-            spacing: 10,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(minWidth: 240, maxWidth: 380),
-                child: MenuAnchor(
-                  key: ValueKey<String>('phil-iri-section-${selected?.id}-${sections.length}'),
-                  menuChildren: [
-                    for (final s in sections)
-                      MenuItemButton(
-                        leadingIcon: Icon(
-                          s.id == selected?.id ? Icons.check_rounded : Icons.class_outlined,
-                          size: 18,
-                          color: s.id == selected?.id ? colors.primary : colors.onSurfaceVariant,
-                        ),
-                        onPressed: () => onSectionChanged(s),
-                        child: Text(
-                          sectionLabel(s, schoolNames),
-                          overflow: TextOverflow.ellipsis,
-                          style: s.id == selected?.id
-                              ? theme.textTheme.bodyMedium?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                  color: colors.primary,
-                                )
-                              : theme.textTheme.bodyMedium,
-                        ),
-                      ),
-                  ],
-                  builder: (context, controller, _) => InkWell(
-                    borderRadius: BorderRadius.circular(BasaRadius.medium),
-                    onTap: () => controller.isOpen ? controller.close() : controller.open(),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                      decoration: BoxDecoration(
-                        color: colors.surfaceContainerLowest,
-                        borderRadius: BorderRadius.circular(BasaRadius.medium),
-                        border: Border.all(
-                          color: controller.isOpen ? colors.primary : colors.outlineVariant,
-                          width: controller.isOpen ? 1.5 : 1,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.class_outlined, size: 18, color: colors.primary),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Section',
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: colors.onSurfaceVariant,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Container(
-                            width: 1,
-                            height: 16,
-                            color: colors.outlineVariant.withValues(alpha: 0.7),
-                          ),
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: Text(
-                              selected == null
-                                  ? 'Choose a section'
-                                  : sectionLabel(selected!, schoolNames),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                fontWeight: FontWeight.w600,
-                                color: colors.onSurface,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Icon(
-                            controller.isOpen
-                                ? Icons.keyboard_arrow_up_rounded
-                                : Icons.keyboard_arrow_down_rounded,
-                            size: 20,
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ],
+    final sectionMenu = ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 220, maxWidth: 380),
+      child: MenuAnchor(
+        key: ValueKey<String>('phil-iri-section-${selected?.id}-${sections.length}'),
+        menuChildren: [
+          for (final s in sections)
+            MenuItemButton(
+              leadingIcon: Icon(
+                s.id == selected?.id ? Icons.check_rounded : Icons.class_outlined,
+                size: 18,
+                color: s.id == selected?.id ? colors.primary : colors.onSurfaceVariant,
+              ),
+              onPressed: () => onSectionChanged(s),
+              child: Text(
+                sectionLabel(s, schoolNames),
+                overflow: TextOverflow.ellipsis,
+                style: s.id == selected?.id
+                    ? theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: colors.primary,
+                      )
+                    : theme.textTheme.bodyMedium,
+              ),
+            ),
+        ],
+        builder: (context, controller, _) => Material(
+          color: colors.surfaceContainerLow,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(BasaRadius.medium),
+            side: BorderSide(
+              color: controller.isOpen ? colors.primary : colors.outlineVariant,
+              width: controller.isOpen ? 1.5 : 1,
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => controller.isOpen ? controller.close() : controller.open(),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.class_outlined, size: 17, color: colors.primary),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Section',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: colors.onSurfaceVariant,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    width: 1,
+                    height: 16,
+                    color: colors.outlineVariant.withValues(alpha: 0.7),
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      selected == null ? 'Choose a section' : sectionLabel(selected!, schoolNames),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: colors.onSurface,
                       ),
                     ),
                   ),
-                ),
-              ),
-              SizedBox(
-                width: 168,
-                child: DropdownButtonFormField<PhilIriRound>(
-                  key: ValueKey<PhilIriRound>(round),
-                  initialValue: round,
-                  isExpanded: true,
-                  decoration: InputDecoration(
-                    labelText: 'Round',
-                    isDense: true,
-                    filled: true,
-                    fillColor: colors.surfaceContainerLowest,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                    prefixIcon: const Icon(Icons.event_repeat_outlined, size: 17),
+                  const SizedBox(width: 6),
+                  Icon(
+                    controller.isOpen
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.keyboard_arrow_down_rounded,
+                    size: 19,
+                    color: colors.onSurfaceVariant,
                   ),
-                  items: [
-                    for (final r in PhilIriRound.values)
-                      DropdownMenuItem<PhilIriRound>(
-                        value: r,
-                        child: Text(r.label, overflow: TextOverflow.ellipsis),
-                      ),
-                  ],
-                  onChanged: (r) {
-                    if (r != null) onRoundChanged(r);
-                  },
-                ),
+                ],
               ),
-            ],
-          ),
-          if (onToggleBrowse != null)
-            TextButton.icon(
-              onPressed: onToggleBrowse,
-              icon: Icon(
-                browsingSections ? Icons.people_outline_rounded : Icons.grid_view_rounded,
-                size: 18,
-              ),
-              label: Text(browsingSections ? 'Back to learners' : 'All Grade 4–10 sections (${sections.length})'),
             ),
-        ],
+          ),
+        ),
       ),
+    );
+
+    final roundRail = SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: colors.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(BasaRadius.medium),
+          border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.7)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final r in PhilIriRound.values) ...[
+              () {
+                final active = r == round;
+                return Material(
+                  color: active ? colors.primaryContainer : Colors.transparent,
+                  borderRadius: BorderRadius.circular(BasaRadius.small),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => onRoundChanged(r),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                      child: Text(
+                        r.label,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                          color: active ? colors.onPrimaryContainer : colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }(),
+            ],
+          ],
+        ),
+      ),
+    );
+
+    return Wrap(
+      spacing: 12,
+      runSpacing: 10,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      alignment: WrapAlignment.spaceBetween,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            sectionMenu,
+            if (onToggleBrowse != null)
+              TextButton.icon(
+                onPressed: onToggleBrowse,
+                icon: Icon(
+                  browsingSections ? Icons.people_outline_rounded : Icons.grid_view_rounded,
+                  size: 17,
+                ),
+                label: Text(browsingSections ? 'Back to learners' : 'All Grade 4–10 sections (${sections.length})'),
+              ),
+          ],
+        ),
+        roundRail,
+      ],
     );
   }
 }
@@ -1497,208 +1529,325 @@ class _QuickPickCard extends StatelessWidget {
   }
 }
 
-// ---- Full-Width Equal-Height 4-KPI Summary Strip ----
+// ---- Balanced 2-Zone Operational Progress Bar (Completion + Profile Distribution) ----
 
-class _PhilIriKpiStrip extends StatelessWidget {
+class _PhilIriOperationalStrip extends StatelessWidget {
+  final PhilIriRound round;
   final int totalLearners;
   final int assessedCount;
+  final int independentCount;
+  final int instructionalCount;
+  final int needsSupportCount;
   final int sessionsHeld;
   final int finalizedSessions;
   final int completedSessions;
   final int inProgressSessions;
-  final int needsSupportCount;
+  final ValueChanged<_PhilIriFilter> onSelectFilter;
 
-  const _PhilIriKpiStrip({
+  const _PhilIriOperationalStrip({
+    required this.round,
     required this.totalLearners,
     required this.assessedCount,
+    required this.independentCount,
+    required this.instructionalCount,
+    required this.needsSupportCount,
     required this.sessionsHeld,
     required this.finalizedSessions,
     required this.completedSessions,
     required this.inProgressSessions,
-    required this.needsSupportCount,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final ratio = totalLearners == 0 ? 0.0 : (assessedCount / totalLearners).clamp(0.0, 1.0);
-    final pct = (ratio * 100).round();
-
-    final sessionSubline = sessionsHeld == 0
-        ? 'No sessions started yet'
-        : [
-            if (finalizedSessions > 0) '$finalizedSessions finalized',
-            if (completedSessions > 0) '$completedSessions completed',
-            if (inProgressSessions > 0) '$inProgressSessions in progress',
-          ].join(' · ');
-
-    final cards = [
-      _KpiCard(
-        icon: Icons.groups_outlined,
-        iconColor: colors.primary,
-        label: 'Total Learners',
-        value: '$totalLearners',
-        detail: 'Enrolled in section',
-      ),
-      _KpiCard(
-        icon: Icons.how_to_reg_outlined,
-        iconColor: colors.tertiary,
-        label: 'Assessed',
-        value: '$assessedCount/$totalLearners',
-        detail: '$pct% complete',
-        progress: ratio,
-      ),
-      _KpiCard(
-        icon: Icons.menu_book_outlined,
-        iconColor: colors.primary,
-        label: 'Sessions Held',
-        value: '$sessionsHeld',
-        detail: sessionSubline,
-      ),
-      _KpiCard(
-        icon: Icons.support_outlined,
-        iconColor: needsSupportCount > 0 ? colors.error : colors.onSurfaceVariant,
-        label: 'Needs Support',
-        value: '$needsSupportCount',
-        valueColor: needsSupportCount > 0 ? colors.error : colors.onSurface,
-        detail: 'Frustration · Struggling · Non-Reader',
-      ),
-    ];
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (constraints.maxWidth >= 780) {
-          return IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var i = 0; i < cards.length; i++) ...[
-                  if (i > 0) const SizedBox(width: 12),
-                  Expanded(child: cards[i]),
-                ],
-              ],
-            ),
-          );
-        }
-        return Column(
-          children: [
-            IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(child: cards[0]),
-                  const SizedBox(width: 10),
-                  Expanded(child: cards[1]),
-                ],
-              ),
-            ),
-            const SizedBox(height: 10),
-            IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(child: cards[2]),
-                  const SizedBox(width: 10),
-                  Expanded(child: cards[3]),
-                ],
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-class _KpiCard extends StatelessWidget {
-  final IconData icon;
-  final Color iconColor;
-  final String label;
-  final String value;
-  final Color? valueColor;
-  final String detail;
-  final double? progress;
-
-  const _KpiCard({
-    required this.icon,
-    required this.iconColor,
-    required this.label,
-    required this.value,
-    this.valueColor,
-    required this.detail,
-    this.progress,
+    required this.onSelectFilter,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final pct = totalLearners == 0 ? 0 : ((assessedCount / totalLearners) * 100).round();
+    final pendingCount = (totalLearners - assessedCount).clamp(0, totalLearners);
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(BasaRadius.medium),
-        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.7)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Row(
+    final sessionBreakdown = sessionsHeld == 0
+        ? 'No sessions yet'
+        : [
+            if (finalizedSessions > 0) '$finalizedSessions finalized',
+            if (completedSessions > 0) '$completedSessions completed',
+            if (inProgressSessions > 0) '$inProgressSessions in progress',
+          ].join(' · ');
+
+    int shareOf(int n) => totalLearners == 0 ? 0 : ((n / totalLearners) * 100).round();
+
+    Widget legendChip({
+      required Color dot,
+      required String label,
+      required int count,
+      required _PhilIriFilter targetFilter,
+      Color? emphasisColor,
+    }) {
+      return InkWell(
+        onTap: () => onSelectFilter(targetFilter),
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 16, color: iconColor),
+              Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+              ),
               const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  label,
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: colors.onSurfaceVariant,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+              Text(
+                '$count',
+                style: theme.textTheme.labelLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  color: emphasisColor ?? colors.onSurface,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              if (totalLearners > 0) ...[
+                const SizedBox(width: 4),
+                Text(
+                  '(${shareOf(count)}%)',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.onSurfaceVariant.withValues(alpha: 0.8),
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
             ],
           ),
-          const SizedBox(height: 8),
-          Text(
-            value,
-            style: theme.textTheme.headlineSmall?.copyWith(
-              fontWeight: FontWeight.w800,
-              color: valueColor ?? colors.onSurface,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          const SizedBox(height: 6),
-          if (progress != null) ...[
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: progress!,
-                minHeight: 4,
-                backgroundColor: colors.surfaceContainerHighest,
-                color: colors.tertiary,
+        ),
+      );
+    }
+
+    final leftZone = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Wrap(
+          spacing: 10,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              '$assessedCount/$totalLearners',
+              style: theme.textTheme.headlineMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+                color: colors.onSurface,
+                letterSpacing: -0.5,
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
-            const SizedBox(height: 5),
+            StatusChip(
+              '$pct% assessed',
+              tone: pct == 100 ? StatusTone.good : StatusTone.neutral,
+              icon: pct == 100 ? Icons.check_circle_outline_rounded : Icons.how_to_reg_outlined,
+              shrink: true,
+            ),
           ],
-          Text(
-            detail,
-            style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 18,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '$totalLearners',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  'Total Learners',
+                  style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
+                ),
+              ],
+            ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '$sessionsHeld',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  'Sessions Held',
+                  style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 3),
+        Text(
+          sessionBreakdown,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
+        ),
+      ],
+    );
+
+    final rightZone = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              '${round.label.toUpperCase()} READING PROFILE DISTRIBUTION',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: colors.onSurfaceVariant,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.7,
+              ),
+            ),
+            if (needsSupportCount > 0)
+              Text(
+                '$needsSupportCount need support',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: colors.error,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: SizedBox(
+            height: 12,
+            child: totalLearners == 0
+                ? ColoredBox(color: colors.surfaceContainerHighest)
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (independentCount > 0)
+                        Expanded(
+                          flex: independentCount,
+                          child: ColoredBox(color: colors.tertiary),
+                        ),
+                      if (instructionalCount > 0)
+                        Expanded(
+                          flex: instructionalCount,
+                          child: ColoredBox(color: colors.secondary),
+                        ),
+                      if (needsSupportCount > 0)
+                        Expanded(
+                          flex: needsSupportCount,
+                          child: ColoredBox(color: colors.error),
+                        ),
+                      if (pendingCount > 0)
+                        Expanded(
+                          flex: pendingCount,
+                          child: ColoredBox(color: colors.surfaceContainerHighest),
+                        ),
+                    ],
+                  ),
           ),
-        ],
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 10,
+          runSpacing: 4,
+          children: [
+            legendChip(
+              dot: colors.tertiary,
+              label: 'Independent',
+              count: independentCount,
+              targetFilter: _PhilIriFilter.independent,
+            ),
+            legendChip(
+              dot: colors.secondary,
+              label: 'Instructional',
+              count: instructionalCount,
+              targetFilter: _PhilIriFilter.instructional,
+            ),
+            legendChip(
+              dot: colors.error,
+              label: 'Needs Support',
+              count: needsSupportCount,
+              targetFilter: _PhilIriFilter.needsSupport,
+              emphasisColor: needsSupportCount > 0 ? colors.error : null,
+            ),
+            if (pendingCount > 0)
+              legendChip(
+                dot: colors.outline,
+                label: 'Pending',
+                count: pendingCount,
+                targetFilter: _PhilIriFilter.notAssessed,
+              ),
+          ],
+        ),
+      ],
+    );
+
+    return Material(
+      color: colors.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(BasaRadius.large),
+        side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.75)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth >= 780) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  SizedBox(width: 290, child: leftZone),
+                  Container(
+                    width: 1,
+                    height: 68,
+                    margin: const EdgeInsets.symmetric(horizontal: 20),
+                    color: colors.outlineVariant.withValues(alpha: 0.6),
+                  ),
+                  Expanded(child: rightZone),
+                ],
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                leftZone,
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.6)),
+                ),
+                rightZone,
+              ],
+            );
+          },
+        ),
       ),
     );
   }
 }
 
-// ---- Roster Workspace Card (Toolbar + Learner Cards + Pagination) ----
+// ---- Unified Roster Surface (Toolbar + Hairline-Separated Learner Rows + Pagination) ----
 
 class _PhilIriRosterWorkspace extends StatelessWidget {
   final PhilIriRound round;
@@ -1713,7 +1862,6 @@ class _PhilIriRosterWorkspace extends StatelessWidget {
   final bool sortAscending;
   final ValueChanged<_PhilIriSort> onSortChanged;
   final VoidCallback onToggleDirection;
-  final VoidCallback? onStartSession;
   final Widget body;
   final Widget? footer;
 
@@ -1730,7 +1878,6 @@ class _PhilIriRosterWorkspace extends StatelessWidget {
     required this.sortAscending,
     required this.onSortChanged,
     required this.onToggleDirection,
-    required this.onStartSession,
     required this.body,
     required this.footer,
   });
@@ -1739,11 +1886,11 @@ class _PhilIriRosterWorkspace extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
 
-    return Container(
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerLowest,
+    return Material(
+      color: colors.surfaceContainerLowest,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(BasaRadius.large),
-        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.7)),
+        side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.7)),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -1753,21 +1900,23 @@ class _PhilIriRosterWorkspace extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
             child: LayoutBuilder(
               builder: (context, constraints) {
-                final narrow = constraints.maxWidth < 780;
+                final narrow = constraints.maxWidth < 740;
 
                 final searchField = ConstrainedBox(
                   constraints: BoxConstraints(
-                    minWidth: narrow ? constraints.maxWidth : 230,
-                    maxWidth: narrow ? constraints.maxWidth : 300,
+                    minWidth: narrow ? constraints.maxWidth : 240,
+                    maxWidth: narrow ? constraints.maxWidth : 340,
                   ),
                   child: TextField(
                     controller: searchController,
                     onChanged: onSearchChanged,
                     decoration: InputDecoration(
                       isDense: true,
+                      filled: true,
+                      fillColor: colors.surfaceContainerLow,
                       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
                       prefixIcon: const Icon(Icons.search_rounded, size: 18),
-                      labelText: 'Search name or LRN',
+                      hintText: 'Search name or LRN',
                       suffixIcon: search.isEmpty
                           ? null
                           : IconButton(
@@ -1779,52 +1928,33 @@ class _PhilIriRosterWorkspace extends StatelessWidget {
                   ),
                 );
 
-                final sortControl = Row(
-                  mainAxisSize: MainAxisSize.min,
+                final sortControl = Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    SizedBox(
-                      width: narrow ? 156 : 168,
-                      child: DropdownButtonFormField<_PhilIriSort>(
-                        key: ValueKey<_PhilIriSort>(sort),
-                        initialValue: sort,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Sort by',
-                          isDense: true,
-                          contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-                        ),
-                        items: [
-                          for (final s in _PhilIriSort.values)
-                            DropdownMenuItem<_PhilIriSort>(
-                              value: s,
-                              child: Text(s.label, overflow: TextOverflow.ellipsis),
-                            ),
-                        ],
-                        onChanged: (s) {
-                          if (s != null) onSortChanged(s);
-                        },
-                      ),
+                    _PillMenuButton<_PhilIriSort>(
+                      icon: Icons.swap_vert_rounded,
+                      label: 'Sort: ${sort.label}',
+                      items: [for (final s in _PhilIriSort.values) _PillChoice<_PhilIriSort>(value: s, label: s.label)],
+                      selectedValue: sort,
+                      onSelected: onSortChanged,
                     ),
-                    const SizedBox(width: 6),
                     IconButton.outlined(
                       tooltip: sortAscending ? 'Ascending' : 'Descending',
                       onPressed: onToggleDirection,
+                      style: IconButton.styleFrom(
+                        minimumSize: const Size(42, 42),
+                        backgroundColor: colors.surfaceContainerLow,
+                        side: BorderSide(color: colors.outlineVariant),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(BasaRadius.medium)),
+                      ),
                       icon: Icon(
                         sortAscending ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded,
                         size: 18,
                       ),
                     ),
                   ],
-                );
-
-                final startButton = FilledButton.icon(
-                  onPressed: onStartSession,
-                  icon: const Icon(Icons.play_arrow_rounded, size: 19),
-                  label: Text('Start a ${round.label} session'),
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size(0, 42),
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                  ),
                 );
 
                 final chips = Wrap(
@@ -1836,6 +1966,8 @@ class _PhilIriRosterWorkspace extends StatelessWidget {
                         key: ValueKey<String>('phil-iri-filter-${f.name}'),
                         label: Text('${f.label} (${counts[f] ?? 0})'),
                         selected: filter == f,
+                        selectedColor: colors.primaryContainer,
+                        checkmarkColor: colors.onPrimaryContainer,
                         visualDensity: VisualDensity.compact,
                         onSelected: (_) => onFilterChanged(f),
                       ),
@@ -1848,23 +1980,15 @@ class _PhilIriRosterWorkspace extends StatelessWidget {
                     if (narrow) ...[
                       searchField,
                       const SizedBox(height: 10),
-                      chips,
+                      sortControl,
                       const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        alignment: WrapAlignment.spaceBetween,
-                        children: [sortControl, startButton],
-                      ),
+                      chips,
                     ] else ...[
                       Row(
                         children: [
                           searchField,
-                          const SizedBox(width: 12),
-                          sortControl,
                           const Spacer(),
-                          startButton,
+                          sortControl,
                         ],
                       ),
                       const SizedBox(height: 10),
@@ -1887,19 +2011,21 @@ class _PhilIriRosterWorkspace extends StatelessWidget {
   }
 }
 
-// ---- Single Clean Clickable Learner Card ----
+// ---- Clean Hairline-Separated Roster Row (replaces box-inside-box tiles) ----
 
-class _LearnerSessionTile extends StatefulWidget {
+class _LearnerRosterRow extends StatefulWidget {
   final _LearnerRow row;
   final PhilIriRound round;
+  final bool striped;
   final VoidCallback onOpenPrimary;
   final ValueChanged<int> onOpenSession;
   final VoidCallback onOpenResults;
   final VoidCallback onStartNew;
 
-  const _LearnerSessionTile({
+  const _LearnerRosterRow({
     required this.row,
     required this.round,
+    required this.striped,
     required this.onOpenPrimary,
     required this.onOpenSession,
     required this.onOpenResults,
@@ -1907,10 +2033,10 @@ class _LearnerSessionTile extends StatefulWidget {
   });
 
   @override
-  State<_LearnerSessionTile> createState() => _LearnerSessionTileState();
+  State<_LearnerRosterRow> createState() => _LearnerRosterRowState();
 }
 
-class _LearnerSessionTileState extends State<_LearnerSessionTile> {
+class _LearnerRosterRowState extends State<_LearnerRosterRow> {
   bool _hovered = false;
 
   @override
@@ -1919,6 +2045,14 @@ class _LearnerSessionTileState extends State<_LearnerSessionTile> {
     final colors = theme.colorScheme;
     final r = widget.row;
     final latest = r.latestSession;
+    final inProgressWithoutScore = r.profile == null && latest?.status == PhilIriStatus.inProgress;
+
+    final Color railColor = switch (r.profile) {
+      PhilIriLevel.independent => colors.tertiary,
+      PhilIriLevel.instructional => colors.secondary,
+      PhilIriLevel.frustration || PhilIriLevel.struggling || PhilIriLevel.nonReader => colors.error,
+      null => inProgressWithoutScore ? colors.secondary.withValues(alpha: 0.6) : colors.outlineVariant.withValues(alpha: 0.4),
+    };
 
     final levelChip = r.profile != null
         ? StatusChip(
@@ -1934,6 +2068,8 @@ class _LearnerSessionTileState extends State<_LearnerSessionTile> {
             },
             shrink: true,
           )
+        : inProgressWithoutScore
+        ? null
         : const StatusChip(
             'Not assessed',
             tone: StatusTone.neutral,
@@ -1947,128 +2083,420 @@ class _LearnerSessionTileState extends State<_LearnerSessionTile> {
       if (r.sessions.length > 1) '${r.sessions.length} attempts',
     ];
 
+    final pills = Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        ?levelChip,
+        if (latest != null) philIriStatusChip(latest.status),
+      ],
+    );
+
+    final menuButton = PopupMenuButton<String>(
+      tooltip: 'More options',
+      icon: Icon(Icons.more_vert_rounded, size: 19, color: colors.onSurfaceVariant),
+      onSelected: (value) {
+        if (value == 'results') {
+          widget.onOpenResults();
+        } else if (value == 'new') {
+          widget.onStartNew();
+        } else if (value.startsWith('session:')) {
+          final id = int.tryParse(value.substring('session:'.length));
+          if (id != null) widget.onOpenSession(id);
+        }
+      },
+      itemBuilder: (context) => [
+        const PopupMenuItem<String>(
+          value: 'results',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.assessment_outlined, size: 18),
+            title: Text('View all round results'),
+          ),
+        ),
+        PopupMenuItem<String>(
+          value: 'new',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.add_circle_outline_rounded, size: 18),
+            title: Text(
+              latest == null
+                  ? 'Start ${widget.round.label} session'
+                  : 'Start new ${widget.round.label} retake',
+            ),
+          ),
+        ),
+        if (r.sessions.length > 1) ...[
+          const PopupMenuDivider(),
+          for (final a in r.sessions.reversed)
+            if (a.id != null)
+              PopupMenuItem<String>(
+                value: 'session:${a.id}',
+                child: ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.history_rounded, size: 18),
+                  title: Text('Session #${a.attemptNo ?? ''} · ${formatHumanDate(a.assessedAt)}'),
+                  subtitle: Text(philIriStatusLabel(a.status)),
+                ),
+              ),
+        ],
+      ],
+    );
+
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 140),
-        decoration: BoxDecoration(
-          color: _hovered
-              ? colors.surfaceContainerHigh.withValues(alpha: 0.5)
-              : colors.surfaceContainerLow.withValues(alpha: 0.45),
-          borderRadius: BorderRadius.circular(BasaRadius.medium),
-          border: Border.all(
-            color: _hovered ? colors.primary.withValues(alpha: 0.55) : colors.outlineVariant.withValues(alpha: 0.65),
-          ),
-        ),
-        clipBehavior: Clip.antiAlias,
+      child: Material(
+        color: _hovered
+            ? colors.primaryContainer.withValues(alpha: 0.22)
+            : widget.striped
+            ? colors.surfaceContainerLow.withValues(alpha: 0.45)
+            : Colors.transparent,
         child: InkWell(
           onTap: widget.onOpenPrimary,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                LetterBadge(initialOf(r.displayName)),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border(left: BorderSide(color: railColor, width: 3.5)),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final wide = constraints.maxWidth >= 660;
+                  final identity = Row(
                     children: [
-                      Text(
-                        r.displayName,
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: colors.onSurface,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        metaParts.join(' · '),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          levelChip,
-                          if (latest != null) philIriStatusChip(latest.status),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                PopupMenuButton<String>(
-                  tooltip: 'More options',
-                  icon: Icon(Icons.more_vert_rounded, size: 19, color: colors.onSurfaceVariant),
-                  onSelected: (value) {
-                    if (value == 'results') {
-                      widget.onOpenResults();
-                    } else if (value == 'new') {
-                      widget.onStartNew();
-                    } else if (value.startsWith('session:')) {
-                      final id = int.tryParse(value.substring('session:'.length));
-                      if (id != null) widget.onOpenSession(id);
-                    }
-                  },
-                  itemBuilder: (context) => [
-                    const PopupMenuItem<String>(
-                      value: 'results',
-                      child: ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        leading: Icon(Icons.assessment_outlined, size: 18),
-                        title: Text('View all round results'),
-                      ),
-                    ),
-                    PopupMenuItem<String>(
-                      value: 'new',
-                      child: ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(Icons.add_circle_outline_rounded, size: 18),
-                        title: Text(
-                          latest == null
-                              ? 'Start ${widget.round.label} session'
-                              : 'Start new ${widget.round.label} retake',
-                        ),
-                      ),
-                    ),
-                    if (r.sessions.length > 1) ...[
-                      const PopupMenuDivider(),
-                      for (final a in r.sessions.reversed)
-                        if (a.id != null)
-                          PopupMenuItem<String>(
-                            value: 'session:${a.id}',
-                            child: ListTile(
-                              dense: true,
-                              contentPadding: EdgeInsets.zero,
-                              leading: const Icon(Icons.history_rounded, size: 18),
-                              title: Text('Session #${a.attemptNo ?? ''} · ${formatHumanDate(a.assessedAt)}'),
-                              subtitle: Text(philIriStatusLabel(a.status)),
+                      LetterBadge(initialOf(r.displayName)),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              r.displayName,
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: colors.onSurface,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                          ),
+                            const SizedBox(height: 2),
+                            Text(
+                              metaParts.join(' · '),
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: colors.onSurfaceVariant,
+                                fontFeatures: const [FontFeature.tabularFigures()],
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
                     ],
-                  ],
-                ),
-                Icon(
-                  Icons.arrow_forward_rounded,
-                  size: 18,
-                  color: _hovered ? colors.primary : colors.onSurfaceVariant,
-                ),
-                const SizedBox(width: 4),
-              ],
+                  );
+
+                  if (wide) {
+                    return Row(
+                      children: [
+                        Expanded(flex: 5, child: identity),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          flex: 4,
+                          child: Align(alignment: Alignment.centerRight, child: pills),
+                        ),
+                        const SizedBox(width: 6),
+                        menuButton,
+                        Icon(
+                          Icons.arrow_forward_rounded,
+                          size: 18,
+                          color: _hovered ? colors.primary : colors.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                    );
+                  }
+
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            identity,
+                            const SizedBox(height: 8),
+                            Padding(
+                              padding: const EdgeInsets.only(left: 52),
+                              child: pills,
+                            ),
+                          ],
+                        ),
+                      ),
+                      menuButton,
+                      Icon(
+                        Icons.arrow_forward_rounded,
+                        size: 18,
+                        color: _hovered ? colors.primary : colors.onSurfaceVariant,
+                      ),
+                    ],
+                  );
+                },
+              ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---- Polished Learner Session Picker Dialog (replaces plain pickOne) ----
+
+class _StartSessionPickerDialog extends StatefulWidget {
+  final PhilIriRound round;
+  final Section section;
+  final List<Student> learners;
+  final Map<int?, _LearnerRow> rowByStudent;
+
+  const _StartSessionPickerDialog({
+    required this.round,
+    required this.section,
+    required this.learners,
+    required this.rowByStudent,
+  });
+
+  @override
+  State<_StartSessionPickerDialog> createState() => _StartSessionPickerDialogState();
+}
+
+class _StartSessionPickerDialogState extends State<_StartSessionPickerDialog> {
+  final _highlightKey = GlobalKey();
+  String _query = '';
+  int _highlight = 0;
+
+  List<Student> get _shown => [
+    for (final s in widget.learners)
+      if (matchesSearch(_query, [_learnerFullName(s), s.lrn, '${s.firstName} ${s.lastName}'])) s,
+  ];
+
+  void _move(int delta) {
+    final n = _shown.length;
+    if (n == 0) return;
+    setState(() => _highlight = (_highlight + delta).clamp(0, n - 1));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final c = _highlightKey.currentContext;
+      if (c == null) return;
+      Scrollable.ensureVisible(
+        c,
+        alignmentPolicy: delta > 0
+            ? ScrollPositionAlignmentPolicy.keepVisibleAtEnd
+            : ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+      );
+    });
+  }
+
+  void _pickHighlighted() {
+    final shown = _shown;
+    if (shown.isNotEmpty) {
+      Navigator.of(context).pop(shown[_highlight.clamp(0, shown.length - 1)]);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final shown = _shown;
+    final desktop = switch (theme.platform) {
+      TargetPlatform.windows || TargetPlatform.linux || TargetPlatform.macOS => true,
+      _ => false,
+    };
+
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.7)),
+      ),
+      backgroundColor: colors.surfaceContainerLowest,
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520, maxHeight: 580),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 18, 12, 12),
+              child: Row(
+                children: [
+                  IconBadge(
+                    Icons.play_arrow_rounded,
+                    size: 38,
+                    background: colors.primaryContainer,
+                    foreground: colors.onPrimaryContainer,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Start a ${widget.round.label} session for',
+                          style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Grade ${widget.section.gradeLevel} · ${widget.section.sectionName} · ${widget.learners.length} learners',
+                          style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Close',
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close_rounded, size: 20),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+              child: CallbackShortcuts(
+                bindings: {
+                  const SingleActivator(LogicalKeyboardKey.arrowDown): () => _move(1),
+                  const SingleActivator(LogicalKeyboardKey.arrowUp): () => _move(-1),
+                },
+                child: TextField(
+                  autofocus: desktop,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    filled: true,
+                    fillColor: colors.surfaceContainerLow,
+                    prefixIcon: const Icon(Icons.search_rounded, size: 19),
+                    hintText: 'Search learner name or LRN',
+                  ),
+                  textInputAction: TextInputAction.done,
+                  onChanged: (v) => setState(() {
+                    _query = v;
+                    _highlight = 0;
+                  }),
+                  onSubmitted: (_) => _pickHighlighted(),
+                ),
+              ),
+            ),
+            Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.6)),
+            Flexible(
+              child: shown.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.all(28),
+                      child: Center(
+                        child: Text(
+                          'No matching learners.',
+                          style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
+                        ),
+                      ),
+                    )
+                  : ListView.builder(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      itemCount: shown.length,
+                      itemBuilder: (context, i) {
+                        final s = shown[i];
+                        final row = widget.rowByStudent[s.id];
+                        final selected = i == _highlight;
+                        final name = _learnerFullName(s);
+                        final Widget statusChip = row?.profile != null
+                            ? StatusChip(
+                                row!.profile!.label,
+                                tone: philIriLevelTone(row.profile),
+                                shrink: true,
+                              )
+                            : row?.latestSession != null
+                            ? philIriStatusChip(row!.latestSession!.status)
+                            : const StatusChip('Not assessed', tone: StatusTone.neutral, shrink: true);
+
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          child: Material(
+                            key: selected ? _highlightKey : null,
+                            color: selected
+                                ? colors.primaryContainer.withValues(alpha: 0.65)
+                                : Colors.transparent,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              side: BorderSide(
+                                color: selected ? colors.primary.withValues(alpha: 0.5) : Colors.transparent,
+                              ),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              onHover: (hovering) {
+                                if (hovering && _highlight != i) setState(() => _highlight = i);
+                              },
+                              onTap: () => Navigator.of(context).pop(s),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                child: Row(
+                                  children: [
+                                    LetterBadge(initialOf(name), size: 34),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.bodyMedium?.copyWith(
+                                              fontWeight: FontWeight.w700,
+                                              color: selected ? colors.onPrimaryContainer : colors.onSurface,
+                                            ),
+                                          ),
+                                          Text(
+                                            'LRN ${s.lrn}',
+                                            style: theme.textTheme.labelSmall?.copyWith(
+                                              color: selected
+                                                  ? colors.onPrimaryContainer.withValues(alpha: 0.8)
+                                                  : colors.onSurfaceVariant,
+                                              fontFeatures: const [FontFeature.tabularFigures()],
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    statusChip,
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+            Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.6)),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 10, 16, 12),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
