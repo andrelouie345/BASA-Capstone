@@ -92,8 +92,21 @@ class _HomeScreenState extends State<HomeScreen> {
     );
 
     final scaffold = Scaffold(
+      backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
       appBar: AppBar(
-        title: Text(widget.title),
+        titleSpacing: 20,
+        title: Row(
+          children: [
+            IconBadge(
+              Icons.menu_book_rounded,
+              size: 30,
+              background: Theme.of(context).colorScheme.primaryContainer,
+              foreground: Theme.of(context).colorScheme.onPrimaryContainer,
+            ),
+            const SizedBox(width: 10),
+            Text(widget.title),
+          ],
+        ),
         actions: [
           ConnectionStatusChip(
             key: ValueKey('chip-$_epoch'),
@@ -193,7 +206,7 @@ class _SectionPage extends StatelessWidget {
                       const SizedBox(height: 24),
                       for (final g in section.groups)
                         if (_visibleEntries(g.entries, superadmin) case final entries when entries.isNotEmpty) ...[
-                          _GroupTitle(g.title),
+                          _GroupTitle(g.title, entries.length),
                           const SizedBox(height: 10),
                           _EntryGrid(entries: entries, onOpen: onOpen),
                           const SizedBox(height: 24),
@@ -212,17 +225,39 @@ class _SectionPage extends StatelessWidget {
 
 class _GroupTitle extends StatelessWidget {
   final String text;
-  const _GroupTitle(this.text);
+  final int count;
+  const _GroupTitle(this.text, this.count);
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Text(
-      text,
-      style: theme.textTheme.titleMedium?.copyWith(
-        color: theme.colorScheme.onSurface,
-        fontWeight: FontWeight.w700,
-      ),
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            text,
+            style: theme.textTheme.titleMedium?.copyWith(
+              color: theme.colorScheme.onSurface,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.1,
+            ),
+          ),
+        ),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(99),
+          ),
+          child: Text(
+            '$count ${count == 1 ? 'task' : 'tasks'}',
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -289,7 +324,7 @@ class _EntryCardState extends State<_EntryCard> {
     final colors = theme.colorScheme;
     final built = entry.builder != null;
     return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 88),
+      constraints: const BoxConstraints(minHeight: 104),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 140),
         curve: Curves.easeOut,
@@ -306,42 +341,50 @@ class _EntryCardState extends State<_EntryCard> {
           child: InkWell(
             onTap: widget.onTap,
             onHover: (h) => setState(() => _hover = h),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                children: [
-                  IconBadge(
-                    entry.icon,
-                    size: 44,
-                    background: built ? colors.primaryContainer : colors.surfaceContainerHighest,
-                    foreground: built ? colors.onPrimaryContainer : colors.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(entry.title, style: theme.textTheme.titleMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
-                        const SizedBox(height: 2),
-                        Text(
-                          entry.description,
-                          style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
+            child: Semantics(
+              button: true,
+              label: built ? 'Open ${entry.title}' : '${entry.title}, coming soon',
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+                child: Row(
+                  children: [
+                    IconBadge(
+                      entry.icon,
+                      size: 48,
+                      background: built ? colors.primaryContainer : colors.surfaceContainerHighest,
+                      foreground: built ? colors.onPrimaryContainer : colors.onSurfaceVariant,
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  built
-                      ? AnimatedSlide(
-                          offset: Offset(_hover ? 0.15 : 0, 0),
-                          duration: const Duration(milliseconds: 140),
-                          child: Icon(Icons.arrow_forward_rounded, size: 18, color: _hover ? colors.primary : colors.onSurfaceVariant),
-                        )
-                      : Text('Soon', style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant)),
-                ],
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(entry.title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700), maxLines: 2, overflow: TextOverflow.ellipsis),
+                          const SizedBox(height: 4),
+                          Text(
+                            entry.description,
+                            style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant, height: 1.35),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    built
+                        ? AnimatedContainer(
+                            duration: const Duration(milliseconds: 140),
+                            padding: const EdgeInsets.all(7),
+                            decoration: BoxDecoration(
+                              color: _hover ? colors.primary : colors.primaryContainer,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(Icons.arrow_forward_rounded, size: 17, color: _hover ? colors.onPrimary : colors.onPrimaryContainer),
+                          )
+                        : Text('Soon', style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant)),
+                  ],
+                ),
               ),
             ),
           ),
@@ -371,7 +414,16 @@ class _WorkspaceHeader extends StatelessWidget {
         spacing: 16,
         runSpacing: 8,
         children: [
-          Text(section.label, style: theme.textTheme.headlineLarge),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('WORK AREA', style: theme.textTheme.labelMedium?.copyWith(color: colors.onSurfaceVariant, fontWeight: FontWeight.w800, letterSpacing: 1.2)),
+              const SizedBox(height: 4),
+              Text(section.label, style: theme.textTheme.headlineLarge?.copyWith(fontWeight: FontWeight.w800, letterSpacing: -0.6)),
+              const SizedBox(height: 2),
+              Text('Choose a task to continue', style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant)),
+            ],
+          ),
           TextButton.icon(
             onPressed: onFindScreen,
             icon: const Icon(Icons.search_rounded),
