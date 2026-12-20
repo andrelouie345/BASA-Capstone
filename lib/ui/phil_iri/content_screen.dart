@@ -3018,6 +3018,15 @@ class _PassageScreen extends StatefulWidget {
 class _PassageScreenState extends State<_PassageScreen> {
   int _reload = 0;
   int _questionIndex = 0;
+  final ScrollController _storyScrollController = ScrollController();
+  final ScrollController _questionScrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _storyScrollController.dispose();
+    _questionScrollController.dispose();
+    super.dispose();
+  }
 
   Future<void> _after(Future<bool> change) async {
     if (await change && mounted) setState(() => _reload++);
@@ -3230,7 +3239,9 @@ class _PassageScreenState extends State<_PassageScreen> {
                           final minSheet = (bodyBox.maxHeight - 32 - (hasMotivation ? 92 : 0))
                               .clamp(120.0, 320.0);
                           return Scrollbar(
+                            controller: _storyScrollController,
                             child: SingleChildScrollView(
+                              controller: _storyScrollController,
                               child: buildStoryBody(minSheetHeight: minSheet),
                             ),
                           );
@@ -3428,7 +3439,11 @@ class _PassageScreenState extends State<_PassageScreen> {
                     if (fixedHeight != null)
                       Expanded(
                         child: Scrollbar(
-                          child: SingleChildScrollView(child: buildQuestionBody()),
+                          controller: _questionScrollController,
+                          child: SingleChildScrollView(
+                            controller: _questionScrollController,
+                            child: buildQuestionBody(),
+                          ),
                         ),
                       )
                     else
