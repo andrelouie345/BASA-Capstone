@@ -12,7 +12,9 @@ import '../../core/models/aral_material.dart';
 import '../../core/models/report_setting.dart' show philIriValuesLabel;
 import '../../core/models/section.dart';
 import '../../core/models/student.dart';
+import '../../core/models/user.dart';
 import '../../viewmodels/aral_viewmodel.dart';
+import '../../viewmodels/viewmodel_exception.dart';
 import '../aral/aral_common.dart';
 import '../aral/aral_settings_screen.dart';
 import '../aral/classes_screen.dart';
@@ -21,6 +23,7 @@ import '../aral/roster_screen.dart';
 import '../common/pickers.dart';
 import '../common/screen_kit.dart';
 import '../common/signed_in_user.dart';
+import '../theme/basa_theme.dart';
 
 bool _isAdmin(BuildContext context) {
   final me = vmsOf(context).auth.currentUser;
@@ -229,135 +232,91 @@ class AdminAralClassEditor extends AralClassEditor {
   @override
   bool canEdit(BuildContext context) => _isAdmin(context);
 
-  // The year is shown because only learners of that year can be placed.
-  Future<Map<String, String>?> _form(BuildContext context, {AralClass? c, String? schoolYear}) => askFields(context,
-          title: c == null ? 'New class for ${schoolYear ?? ''}'.trim() : 'Edit class (${c.schoolYear})', fields: [
-    if (c == null)
-      const FieldSpec('name', 'Class name', optional: true,
-          helper: 'Leave it empty for the next class code, e.g. ARAL-R-G7-01 (Reading, Grade 7, class 1).')
-    else
-      FieldSpec('name', 'Class name', initial: c.className),
-    FieldSpec('grade', 'Home grade (1 to 10)', initial: c == null ? '' : '${c.gradeLevel}', number: true),
-    FieldSpec('room', 'Room', initial: c?.room ?? '', optional: true),
-    FieldSpec('schedule', 'Schedule', initial: c?.schedule ?? '', optional: true),
-    FieldSpec('notes', 'Notes', initial: c?.notes ?? '', optional: true),
-  ]);
-
-  Future<(bool, AralClassProgram?)?> _program(BuildContext context) async {
-    final p = await pickOne<String>(context,
-        title: 'Program', options: ['mixed', ...AralClassProgram.values.map((p) => p.value)], label: (v) => v == 'mixed' ? 'Mixed programs' : AralClassProgram.values.firstWhere((p) => p.value == v).label);
-    if (p == null) return null;
-    return (true, p == 'mixed' ? null : AralClassProgram.values.firstWhere((x) => x.value == p));
-  }
-
-  /// The class's session type (ARAL memo item 14): (picked, value); null = cancelled.
-  Future<(bool, AralSessionType?)?> _sessionType(BuildContext context) async {
-    final t = await pickOne<String>(context,
-        title: 'Session type',
-        options: [...AralSessionType.values.map((t) => t.value), 'none'],
-        label: (v) => v == 'none' ? 'Not set' : AralSessionType.values.firstWhere((t) => t.value == v).label);
-    if (t == null) return null;
-    return (true, t == 'none' ? null : AralSessionType.values.firstWhere((x) => x.value == t));
-  }
-
-  Future<String?> _tutor(BuildContext context, int schoolId, String year) async {
-    final tutors = await runAction(context, () => vmsOf(context).aral.tutors(schoolId: schoolId, schoolYear: year), where: 'AralClasses');
-    if (tutors == null || !context.mounted) return null;
-    final t = await pickOne<String>(context,
-        title: 'Tutor',
-        options: ['none', ...tutors.map((t) => t.tutor.id)],
-        label: (id) => id == 'none' ? 'No tutor yet' : () {
-          final u = tutors.firstWhere((t) => t.tutor.id == id).tutor;
-          return u.fullName.isEmpty ? u.email : u.fullName;
-        }());
-    return t;
+  Future<List<({User tutor, int classes, int activeLearners})>> _loadTutors(
+    BuildContext context,
+    int schoolId,
+    String schoolYear,
+  ) async {
+    try {
+      return await vmsOf(context).aral.tutors(schoolId: schoolId, schoolYear: schoolYear);
+    } catch (_) {
+      return const [];
+    }
   }
 
   @override
   Future<bool> addClass(BuildContext context, int schoolId, String schoolYear) async {
-    final f = await _form(context, schoolYear: schoolYear);
-    if (f == null || !context.mounted) return false;
-    final grade = int.tryParse(f['grade']!);
-    if (grade == null) {
-      showNote(context, 'The grade must be a number.');
-      return false;
-    }
-    final p = await _program(context);
-    if (p == null || !context.mounted) return false;
-    final tutor = await _tutor(context, schoolId, schoolYear);
-    if (tutor == null || !context.mounted) return false;
-    final type = await _sessionType(context);
-    if (type == null || !context.mounted) return false;
-    String? opt(String k) => f[k]!.isEmpty ? null : f[k];
-    final vm = vmsOf(context).aralClass;
-    final made = await runAction(
-      context,
-      () async => vm.createClass(
+    final tutors = await _loadTutors(context, schoolId, schoolYear);
+    if (!context.mounted) return false;
+    final created = await showDialog<AralClass>(
+      context: context,
+      builder: (_) => _AralClassFormDialog(
         schoolId: schoolId,
         schoolYear: schoolYear,
-        // No name typed: the next memo-style code for that grade.
-        className: opt('name') ?? await vm.suggestClassName(schoolId: schoolId, schoolYear: schoolYear, grade: grade),
-        gradeLevel: grade,
-        program: p.$2,
-        tutorId: tutor == 'none' ? null : tutor,
-        room: opt('room'),
-        schedule: opt('schedule'),
-        notes: opt('notes'),
-        sessionType: type.$2,
+        tutors: tutors,
+        existing: null,
+        hasLearners: false,
       ),
-      where: 'AralClasses',
     );
-    if (made != null && context.mounted) showNote(context, 'Class "${made.className}" created.');
-    return made != null;
+    if (created != null && context.mounted) {
+      showNote(context, 'Class "${created.className}" created.');
+      return true;
+    }
+    return false;
+  }
+
+  @override
+  Future<bool> editClass(BuildContext context, AralClass c, {bool hasLearners = false}) async {
+    final tutors = await _loadTutors(context, c.schoolId, c.schoolYear);
+    if (!context.mounted) return false;
+    final updated = await showDialog<AralClass>(
+      context: context,
+      builder: (_) => _AralClassFormDialog(
+        schoolId: c.schoolId,
+        schoolYear: c.schoolYear,
+        tutors: tutors,
+        existing: c,
+        hasLearners: hasLearners,
+      ),
+    );
+    if (updated != null && context.mounted) {
+      showNote(context, 'Class "${updated.className}" saved.');
+      return true;
+    }
+    return false;
+  }
+
+  @override
+  Future<bool> deleteClass(BuildContext context, AralClass c) async {
+    if (!await confirm(
+          context,
+          title: 'Delete ${c.className}?',
+          body: 'Only classes with no learners or logged sessions can be deleted.',
+          action: 'Delete',
+          destructive: true,
+        ) ||
+        !context.mounted) {
+      return false;
+    }
+    final vm = vmsOf(context).aralClass;
+    return runStep(context, () => vm.deleteClass(c.id!), done: 'Class deleted.', where: 'AralClasses');
   }
 
   /// True when the class is gone (the caller closes its page).
   @override
   Future<bool> classActions(BuildContext context, AralClass c) async {
-    final vm = vmsOf(context).aralClass;
-    final a = await pickOne<String>(context,
-        title: c.className,
-        options: const ['edit', 'program', 'tutor', 'session', 'delete'],
-        label: (a) => switch (a) {
-          'edit' => 'Edit name, grade, room, schedule',
-          'program' => 'Change the program',
-          'tutor' => 'Change the tutor',
-          'session' => 'Change the session type',
-          _ => 'Delete the class',
-        });
+    final a = await pickOne<String>(
+      context,
+      title: c.className,
+      options: const ['edit', 'delete'],
+      label: (a) => a == 'edit' ? 'Edit class details' : 'Delete the class',
+    );
     if (a == null || !context.mounted) return false;
-    AralClass? changed;
-    switch (a) {
-      case 'edit':
-        final f = await _form(context, c: c);
-        if (f == null || !context.mounted) return false;
-        String? opt(String k) => f[k]!.isEmpty ? null : f[k];
-        changed = c.copyWith(
-          className: f['name'],
-          gradeLevel: int.tryParse(f['grade']!) ?? c.gradeLevel,
-          room: () => opt('room'),
-          schedule: () => opt('schedule'),
-          notes: () => opt('notes'),
-        );
-      case 'program':
-        final p = await _program(context);
-        if (p == null || !context.mounted) return false;
-        changed = c.copyWith(program: () => p.$2);
-      case 'tutor':
-        final t = await _tutor(context, c.schoolId, c.schoolYear);
-        if (t == null || !context.mounted) return false;
-        changed = c.copyWith(tutorId: () => t == 'none' ? null : t);
-      case 'session':
-        final t = await _sessionType(context);
-        if (t == null || !context.mounted) return false;
-        changed = c.copyWith(sessionType: () => t.$2);
-      default:
-        if (!await confirm(context, title: 'Delete ${c.className}?', action: 'Delete', destructive: true) || !context.mounted) return false;
-        return runStep(context, () => vm.deleteClass(c.id!), done: 'Class deleted.', where: 'AralClasses');
+    if (a == 'edit') {
+      await editClass(context, c);
+      return false;
     }
-    final next = changed;
-    await runAction(context, () => vm.editClass(next), done: 'Class saved.', where: 'AralClasses');
-    return false;
+    return deleteClass(context, c);
   }
 
   @override
@@ -378,14 +337,33 @@ class AdminAralClassEditor extends AralClassEditor {
     final e = await pickOne<AralEnrollment>(context,
         title: 'Place in ${c.className}', options: list, label: (e) => '${names[e.studentId] ?? 'Learner'} · ${aralProgramLabel(e)}');
     if (e == null || !context.mounted) return false;
-    // A learner of another grade needs the coordinator's confirmation.
-    final otherGrade = await pickOne<bool>(context,
-        title: 'Grade',
-        options: const [false, true],
-        label: (o) => o ? 'The learner is of another grade: place anyway' : 'The learner is of grade ${c.gradeLevel}');
-    if (otherGrade == null || !context.mounted) return false;
-    return await runAction(context, () => vms.aralClass.place(e.id!, c.id!, otherGrade: otherGrade), done: 'Placed.', where: 'AralClasses') !=
-        null;
+
+    // Try standard placement first; only prompt if the learner is of another grade.
+    try {
+      await vms.aralClass.place(e.id!, c.id!, otherGrade: false);
+      if (context.mounted) showNote(context, 'Placed in ${c.className}.');
+      return true;
+    } on ViewModelException catch (ex) {
+      if (!context.mounted) return false;
+      if (ex.message.toLowerCase().contains('other-grade') || ex.message.toLowerCase().contains('other grade')) {
+        final ok = await confirm(
+          context,
+          title: 'Place learner from another grade?',
+          body: ex.message,
+          action: 'Place anyway',
+        );
+        if (!ok || !context.mounted) return false;
+        return await runAction(
+              context,
+              () => vms.aralClass.place(e.id!, c.id!, otherGrade: true),
+              done: 'Placed in ${c.className}.',
+              where: 'AralClasses',
+            ) !=
+            null;
+      }
+      showNote(context, ex.message);
+      return false;
+    }
   }
 
   @override
@@ -396,6 +374,573 @@ class AdminAralClassEditor extends AralClassEditor {
     }
     final vm = vmsOf(context).aralClass;
     return await runAction(context, () => vm.unplace(e.id!), done: 'Taken out.', where: 'AralClasses') != null;
+  }
+}
+
+/// Unified single-step dialog for creating or editing an ARAL class.
+class _AralClassFormDialog extends StatefulWidget {
+  final int schoolId;
+  final String schoolYear;
+  final List<({User tutor, int classes, int activeLearners})> tutors;
+  final AralClass? existing;
+  final bool hasLearners;
+
+  const _AralClassFormDialog({
+    required this.schoolId,
+    required this.schoolYear,
+    required this.tutors,
+    required this.existing,
+    required this.hasLearners,
+  });
+
+  @override
+  State<_AralClassFormDialog> createState() => _AralClassFormDialogState();
+}
+
+class _AralClassFormDialogState extends State<_AralClassFormDialog> {
+  late int _grade = widget.existing?.gradeLevel ?? 2;
+  late AralClassProgram? _program = widget.existing?.program;
+  late String? _tutorId = widget.existing?.tutorId;
+  late AralSessionType? _sessionType = widget.existing?.sessionType;
+
+  late final TextEditingController _name = TextEditingController(text: widget.existing?.className ?? '');
+  late final TextEditingController _room = TextEditingController(text: widget.existing?.room ?? '');
+  late final TextEditingController _schedule = TextEditingController(text: widget.existing?.schedule ?? '');
+  late final TextEditingController _notes = TextEditingController(text: widget.existing?.notes ?? '');
+
+  bool _nameEditedManually = false;
+  bool _saving = false;
+  String? _suggestedCode;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.existing != null) {
+      _nameEditedManually = true;
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _suggestCode(_grade));
+    }
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _room.dispose();
+    _schedule.dispose();
+    _notes.dispose();
+    super.dispose();
+  }
+
+  Future<void> _suggestCode(int grade, {bool forceFill = false}) async {
+    try {
+      final code = await vmsOf(context).aralClass.suggestClassName(
+            schoolId: widget.schoolId,
+            schoolYear: widget.schoolYear,
+            grade: grade,
+          );
+      if (!mounted) return;
+      setState(() {
+        _suggestedCode = code;
+        if (forceFill || (!_nameEditedManually && widget.existing == null)) {
+          _name.text = code;
+        }
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _submit() async {
+    if (_saving) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    final vm = vmsOf(context).aralClass;
+    String? opt(TextEditingController c) {
+      final t = c.text.trim();
+      return t.isEmpty ? null : t;
+    }
+
+    try {
+      final AralClass saved;
+      if (widget.existing == null) {
+        final chosenName = opt(_name) ??
+            await vm.suggestClassName(schoolId: widget.schoolId, schoolYear: widget.schoolYear, grade: _grade);
+        saved = await vm.createClass(
+          schoolId: widget.schoolId,
+          schoolYear: widget.schoolYear,
+          className: chosenName,
+          gradeLevel: _grade,
+          program: _program,
+          tutorId: _tutorId,
+          room: opt(_room),
+          schedule: opt(_schedule),
+          notes: opt(_notes),
+          sessionType: _sessionType,
+        );
+      } else {
+        saved = await vm.editClass(
+          widget.existing!.copyWith(
+            className: _name.text.trim(),
+            gradeLevel: _grade,
+            program: () => _program,
+            tutorId: () => _tutorId,
+            room: () => opt(_room),
+            schedule: () => opt(_schedule),
+            notes: () => opt(_notes),
+            sessionType: () => _sessionType,
+          ),
+        );
+      }
+      if (!mounted) return;
+      Navigator.of(context).pop(saved);
+    } on ViewModelException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.message;
+        _saving = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = '$e';
+        _saving = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final editing = widget.existing != null;
+    final lockGradeProgram = editing && widget.hasLearners;
+
+    final tutorItems = <DropdownMenuItem<String?>>[
+      const DropdownMenuItem<String?>(value: null, child: Text('No tutor assigned yet')),
+      for (final t in widget.tutors)
+        DropdownMenuItem<String?>(
+          value: t.tutor.id,
+          child: Text(
+            '${t.tutor.fullName.trim().isEmpty ? t.tutor.email : t.tutor.fullName} '
+            '(${t.classes} ${t.classes == 1 ? 'class' : 'classes'} · ${t.activeLearners} learners)',
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+    ];
+    final validTutorId = _tutorId != null && widget.tutors.any((t) => t.tutor.id == _tutorId) ? _tutorId : null;
+
+    Widget sessionPill(AralSessionType? target, String label) {
+      final active = _sessionType == target;
+      return Expanded(
+        child: Material(
+          color: active ? colors.primaryContainer : Colors.transparent,
+          borderRadius: BorderRadius.circular(BasaRadius.small),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => setState(() => _sessionType = target),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+              child: Text(
+                label,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: active ? colors.onPrimaryContainer : colors.onSurfaceVariant,
+                  fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final previewName = _name.text.trim().isEmpty ? (_suggestedCode ?? 'ARAL-R-G$_grade-01') : _name.text.trim();
+    final previewParts = <String>[
+      'G$_grade',
+      previewName,
+      _program?.label ?? 'Mixed programs',
+      if (_sessionType != null) _sessionType!.label,
+      if (_room.text.trim().isNotEmpty) _room.text.trim(),
+    ];
+
+    const schedulePresets = [
+      'Mon, Wed, Fri 1:00–2:00 PM',
+      'Mon, Wed, Fri 2:00–3:00 PM',
+      'Tue, Thu 1:00–2:00 PM',
+      'Tue, Thu 2:00–3:00 PM',
+    ];
+
+    Widget leftColumn() => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'IDENTITY & ASSIGNMENT',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: colors.primary,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.8,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _name,
+                    onChanged: (_) => setState(() => _nameEditedManually = true),
+                    decoration: InputDecoration(
+                      labelText: 'Class name / code',
+                      hintText: _suggestedCode ?? 'ARAL-R-G$_grade-01',
+                      helperText: editing ? null : 'Auto-filled DepEd code; editable.',
+                    ),
+                  ),
+                ),
+                if (!editing) ...[
+                  const SizedBox(width: 8),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: OutlinedButton(
+                      onPressed: () {
+                        _nameEditedManually = false;
+                        _suggestCode(_grade, forceFill: true);
+                      },
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 48),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                      ),
+                      child: const Text('Auto-code'),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 14),
+            DropdownButtonFormField<AralClassProgram?>(
+              key: ValueKey('prog-$_program'),
+              initialValue: _program,
+              isExpanded: true,
+              decoration: InputDecoration(
+                labelText: 'Reading program',
+                helperText: lockGradeProgram ? 'Locked while class has learners.' : null,
+              ),
+              items: [
+                const DropdownMenuItem<AralClassProgram?>(value: null, child: Text('Mixed programs')),
+                for (final p in AralClassProgram.values)
+                  DropdownMenuItem<AralClassProgram?>(value: p, child: Text(p.label)),
+              ],
+              onChanged: lockGradeProgram ? null : (v) => setState(() => _program = v),
+            ),
+            const SizedBox(height: 14),
+            DropdownButtonFormField<String?>(
+              key: ValueKey('tutor-$validTutorId'),
+              initialValue: validTutorId,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Assigned tutor'),
+              items: tutorItems,
+              onChanged: (v) => setState(() => _tutorId = v),
+            ),
+          ],
+        );
+
+    Widget rightColumn() => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'SCHEDULE & LOGISTICS',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: colors.primary,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.8,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                color: colors.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(BasaRadius.medium),
+                border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.7)),
+              ),
+              child: Row(
+                children: [
+                  sessionPill(AralSessionType.pullOut, 'Pull-out'),
+                  const SizedBox(width: 3),
+                  sessionPill(AralSessionType.beforeAfter, 'Before/after'),
+                  const SizedBox(width: 3),
+                  sessionPill(null, 'Not set'),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _room,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(
+                labelText: 'Room',
+                hintText: 'e.g. Reading Room 1',
+              ),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _schedule,
+              decoration: const InputDecoration(
+                labelText: 'Schedule',
+                hintText: 'e.g. Mon, Wed, Fri 1:00–2:00 PM',
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final preset in schedulePresets)
+                  ActionChip(
+                    label: Text(
+                      preset.replaceFirst('Mon, Wed, Fri', 'MWF').replaceFirst('Tue, Thu', 'TTh'),
+                      style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => setState(() => _schedule.text = preset),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _notes,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'Notes (optional)',
+                hintText: 'Grouping notes, materials, or special reminders',
+              ),
+            ),
+          ],
+        );
+
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(BasaRadius.large)),
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 780, maxHeight: 720),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Header
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 18, 14, 12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          editing ? 'Edit ARAL Class' : 'New ARAL Class',
+                          style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'School year ${widget.schoolYear} · Configure grade, program, tutor, and schedule in one step.',
+                          style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Close',
+                    onPressed: _saving ? null : () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
+            ),
+            Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.5)),
+
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(24, 16, 24, 18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_error != null) ...[
+                      NoticeBanner(_error!, icon: Icons.error_outline, tone: StatusTone.bad),
+                      const SizedBox(height: 14),
+                    ],
+
+                    // Home Grade strip — all G1..G10 on ONE single clean row on desktop
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'HOME GRADE',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: colors.primary,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.8,
+                          ),
+                        ),
+                        if (lockGradeProgram)
+                          Text(
+                            'Locked while class has learners',
+                            style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    LayoutBuilder(
+                      builder: (context, box) {
+                        Widget gradePill(int g) {
+                          final active = _grade == g;
+                          return Material(
+                            color: active ? colors.primaryContainer : colors.surfaceContainerLow,
+                            borderRadius: BorderRadius.circular(BasaRadius.small),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              onTap: lockGradeProgram
+                                  ? null
+                                  : () {
+                                      setState(() => _grade = g);
+                                      if (!editing) _suggestCode(g);
+                                    },
+                              child: Container(
+                                height: 36,
+                                alignment: Alignment.center,
+                                padding: const EdgeInsets.symmetric(horizontal: 10),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(BasaRadius.small),
+                                  border: Border.all(
+                                    color: active
+                                        ? colors.primary.withValues(alpha: 0.75)
+                                        : colors.outlineVariant.withValues(alpha: 0.65),
+                                  ),
+                                ),
+                                child: Text(
+                                  'G$g',
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    color: active ? colors.onPrimaryContainer : colors.onSurface,
+                                    fontWeight: active ? FontWeight.w900 : FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        }
+
+                        if (box.maxWidth >= 560) {
+                          return Row(
+                            children: [
+                              for (var g = 1; g <= 10; g++) ...[
+                                if (g > 1) const SizedBox(width: 6),
+                                Expanded(child: gradePill(g)),
+                              ],
+                            ],
+                          );
+                        }
+                        return Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [for (var g = 1; g <= 10; g++) gradePill(g)],
+                        );
+                      },
+                    ),
+
+                    const SizedBox(height: 18),
+
+                    // 2-column balanced body on desktop, single column on narrow screens
+                    LayoutBuilder(
+                      builder: (context, box) {
+                        if (box.maxWidth >= 600) {
+                          return Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(child: leftColumn()),
+                              const SizedBox(width: 22),
+                              Expanded(child: rightColumn()),
+                            ],
+                          );
+                        }
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [leftColumn(), const SizedBox(height: 18), rightColumn()],
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            // Live Summary + Footer
+            Container(
+              padding: const EdgeInsets.fromLTRB(24, 12, 24, 14),
+              decoration: BoxDecoration(
+                color: colors.surfaceContainerLow,
+                border: Border(top: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.5))),
+              ),
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final preview = Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.class_outlined, size: 15, color: colors.primary),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          previewParts.join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: colors.onSurfaceVariant,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                  final buttons = Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextButton(
+                        onPressed: _saving ? null : () => Navigator.of(context).pop(),
+                        child: const Text('Cancel'),
+                      ),
+                      const SizedBox(width: 10),
+                      FilledButton.icon(
+                        onPressed: _saving ? null : _submit,
+                        icon: _saving
+                            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Icon(Icons.check_rounded, size: 18),
+                        label: Text(editing ? 'Save changes' : 'Create class'),
+                      ),
+                    ],
+                  );
+                  if (box.maxWidth >= 520) {
+                    return Row(
+                      children: [
+                        Expanded(child: preview),
+                        const SizedBox(width: 16),
+                        buttons,
+                      ],
+                    );
+                  }
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [preview, const SizedBox(height: 10), Align(alignment: Alignment.centerRight, child: buttons)],
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

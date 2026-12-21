@@ -1,7 +1,7 @@
 // lib/ui/crla/crla_thresholds_screen.dart
-// CRLA thresholds (docs/handoff/screens/crla.md): concise, scannable 3-tab
-// scoring reference showing Part 1 score bands, Part 2 fluency % ruler, and a
-// compact 4-row Grade Comprehension Matrix (zero wall-of-text repetition).
+// CRLA thresholds (docs/handoff/screens/crla.md): concise, consistent 3-tab
+// scoring workspace with uniform card heights across Part 1, Fluency %,
+// Comprehension, and Custom views, plus live client-side band/profile checkers.
 // Changing rules is admin-only via [CrlaThresholdsEditor] (lib/ui/admin/).
 import 'package:flutter/material.dart';
 
@@ -74,11 +74,11 @@ class CrlaThresholdMeta {
 }
 
 /// Metadata for the 4 comprehension sheets in [CrlaThresholds].
-const crlaComprehensionSheetTitles = <String, ({String title, int maxQuestions})>{
-  'g1': (title: 'Grade 1 (All Tests)', maxQuestions: 5),
-  'g2': (title: 'Grade 2 (All Tests)', maxQuestions: 6),
-  'g3_mtfil': (title: 'Grade 3 · MT & Filipino', maxQuestions: 7),
-  'g3_eng': (title: 'Grade 3 · English', maxQuestions: 6),
+const crlaComprehensionSheetTitles = <String, ({String title, String shortLabel, int maxQuestions})>{
+  'g1': (title: 'Grade 1 (All Tests)', shortLabel: 'G1', maxQuestions: 5),
+  'g2': (title: 'Grade 2 (All Tests)', shortLabel: 'G2', maxQuestions: 6),
+  'g3_mtfil': (title: 'Grade 3 · MT & Filipino', shortLabel: 'G3 MT/Fil', maxQuestions: 7),
+  'g3_eng': (title: 'Grade 3 · English', shortLabel: 'G3 Eng', maxQuestions: 6),
 };
 
 const Map<String, CrlaThresholdMeta> _knownMeta = {
@@ -256,6 +256,10 @@ CrlaThresholdMeta crlaThresholdMetaFor(String key) {
   );
 }
 
+/// Consistent desktop panel height across all tabs so switching tabs never
+/// jumps or shrinks container sizes.
+const double _kDesktopWorkspaceHeight = 492;
+
 class _CrlaPalette {
   final Color critical; // Red: Full Refresher / High Emerging
   final Color low; // Orange: Moderate Refresher / Low Band
@@ -300,6 +304,19 @@ class _CrlaThresholdsScreenState extends State<CrlaThresholdsScreen> {
   int _reload = 0;
   CrlaThresholdTab _tab = CrlaThresholdTab.part1;
   bool _customOnly = false;
+
+  // Interactive preview state (strictly client-side on loaded thresholds).
+  int _simFluencyPct = 62;
+  String _simSheetKey = 'g2';
+  int _simCompCorrect = 4;
+
+  final ScrollController _customScrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _customScrollController.dispose();
+    super.dispose();
+  }
 
   Future<void> _after(Future<bool> change) async {
     if (await change && mounted) setState(() => _reload++);
@@ -404,6 +421,44 @@ class _CrlaThresholdsScreenState extends State<CrlaThresholdsScreen> {
           final defaultCount = effective.keys.where((k) => sourceOf(k) == 'default').length;
           final regionCount = effective.keys.where((k) => sourceOf(k) == 'region').length;
           final schoolCount = effective.keys.where((k) => sourceOf(k) == 'school').length;
+
+          // Consistent legend bar across ALL 4 tabs so workspace never jumps vertically.
+          final (String legendHeading, List<(String, Color)> legendItems) = showCustomOnly
+              ? (
+                  'OVERRIDES',
+                  [
+                    ('School override', colors.tertiary),
+                    ('Region override', colors.secondary),
+                  ],
+                )
+              : switch (_tab) {
+                  CrlaThresholdTab.part1 => (
+                      'LEGEND',
+                      [
+                        ('Full Refresher', pal.critical),
+                        ('Moderate Refresher', pal.low),
+                        ('Light Refresher', pal.warn),
+                        ('Grade Ready', pal.high),
+                      ],
+                    ),
+                  CrlaThresholdTab.fluency => (
+                      'LEGEND',
+                      [
+                        ('High Emerging', pal.critical),
+                        ('Low Band', pal.low),
+                        ('Mid Band', pal.warn),
+                        ('Top Band', pal.high),
+                      ],
+                    ),
+                  CrlaThresholdTab.comprehension => (
+                      'LEGEND',
+                      [
+                        ('High Emerging (Low band)', pal.critical),
+                        ('Developing (Mid band)', pal.warn),
+                        ('Grade Level (Top band)', pal.high),
+                      ],
+                    ),
+                };
 
           return PageBody(
             maxWidth: 1080,
@@ -576,21 +631,26 @@ class _CrlaThresholdsScreenState extends State<CrlaThresholdsScreen> {
                 ],
               ),
 
-              // 3. Active View Body (Zero clutter, zero 20-word paragraph essays)
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 180),
-                child: KeyedSubtree(
-                  key: ValueKey(showCustomOnly ? 'custom' : _tab.name),
-                  child: showCustomOnly
+              // 3. Persistent Legend Bar (uniform height on every tab)
+              _SimpleLegendBar(heading: legendHeading, items: legendItems),
+
+              // 4. Consistent-Height Workspace Body across ALL tabs
+              LayoutBuilder(
+                builder: (context, box) {
+                  final wide = box.maxWidth >= 860;
+                  final activeContent = showCustomOnly
                       ? _CustomizedSummaryCard(
                           keys: customizedKeys,
                           effective: effective,
                           sourceOf: sourceOf,
+                          scrollController: _customScrollController,
+                          fixedHeight: wide ? _kDesktopWorkspaceHeight : null,
                           onEdit: canEdit ? () => openEditor() : null,
                         )
                       : switch (_tab) {
                           CrlaThresholdTab.part1 => _buildPart1Tab(
                               context,
+                              wide: wide,
                               pal: pal,
                               stdFullMax: stdFullMax,
                               stdLightMax: stdLightMax,
@@ -602,6 +662,7 @@ class _CrlaThresholdsScreenState extends State<CrlaThresholdsScreen> {
                             ),
                           CrlaThresholdTab.fluency => _buildFluencyTab(
                               context,
+                              wide: wide,
                               pal: pal,
                               highMax: highMax,
                               lowMax: lowMax,
@@ -611,14 +672,29 @@ class _CrlaThresholdsScreenState extends State<CrlaThresholdsScreen> {
                               sourceOf: sourceOf,
                               onEdit: canEdit ? () => openEditor(CrlaThresholdTab.fluency) : null,
                             ),
-                          CrlaThresholdTab.comprehension => _ComprehensionMatrixCard(
-                              effective: effective,
-                              sourceOf: sourceOf,
+                          CrlaThresholdTab.comprehension => _buildComprehensionTab(
+                              context,
+                              wide: wide,
                               pal: pal,
+                              effective: effective,
+                              highMax: highMax,
+                              lowMax: lowMax,
+                              midMin: midMin,
+                              topAbove: topAbove,
+                              midBelow: midBelow,
+                              sourceOf: sourceOf,
                               onEdit: canEdit ? () => openEditor(CrlaThresholdTab.comprehension) : null,
                             ),
-                        },
-                ),
+                        };
+
+                  return AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 180),
+                    child: KeyedSubtree(
+                      key: ValueKey(showCustomOnly ? 'custom' : _tab.name),
+                      child: activeContent,
+                    ),
+                  );
+                },
               ),
             ],
           );
@@ -629,6 +705,7 @@ class _CrlaThresholdsScreenState extends State<CrlaThresholdsScreen> {
 
   Widget _buildPart1Tab(
     BuildContext context, {
+    required bool wide,
     required _CrlaPalette pal,
     required int stdFullMax,
     required int stdLightMax,
@@ -642,6 +719,8 @@ class _CrlaThresholdsScreenState extends State<CrlaThresholdsScreen> {
       icon: Icons.record_voice_over_outlined,
       title: 'Mother Tongue & Filipino',
       subtitle: 'Out of 30 pts (Task 1 splits 0–16 vs. 17–30)',
+      footerText: 'Task 1 < 7 uses 0–16 · Task 1 ≥ 7 uses 17–30',
+      fixedHeight: wide ? _kDesktopWorkspaceHeight : null,
       onEdit: onEdit,
       segments: [
         _BarSlice('0–$stdFullMax', 'Full Refresher', stdFullMax.clamp(4, 30), pal.critical),
@@ -662,6 +741,8 @@ class _CrlaThresholdsScreenState extends State<CrlaThresholdsScreen> {
       icon: Icons.translate_rounded,
       title: 'English',
       subtitle: 'Out of 20 pts (Task 1 + Task 2)',
+      footerText: 'Total score combines Task 1 + Task 2',
+      fixedHeight: wide ? _kDesktopWorkspaceHeight : null,
       onEdit: onEdit,
       segments: [
         _BarSlice('0–$engFullMax', 'Full Refresher', engFullMax.clamp(3, 20), pal.critical),
@@ -678,42 +759,28 @@ class _CrlaThresholdsScreenState extends State<CrlaThresholdsScreen> {
       ],
     );
 
+    if (wide) {
+      return SizedBox(
+        height: _kDesktopWorkspaceHeight,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: stdCard),
+            const SizedBox(width: 16),
+            Expanded(child: engCard),
+          ],
+        ),
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _SimpleLegendBar(items: [
-          ('Full Refresher', pal.critical),
-          ('Moderate Refresher', pal.low),
-          ('Light Refresher', pal.warn),
-          ('Grade Ready', pal.high),
-        ]),
-        const SizedBox(height: 14),
-        LayoutBuilder(
-          builder: (context, box) {
-            if (box.maxWidth >= 860) {
-              return IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(child: stdCard),
-                    const SizedBox(width: 16),
-                    Expanded(child: engCard),
-                  ],
-                ),
-              );
-            }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [stdCard, const SizedBox(height: 16), engCard],
-            );
-          },
-        ),
-      ],
+      children: [stdCard, const SizedBox(height: 16), engCard],
     );
   }
 
   Widget _buildFluencyTab(
     BuildContext context, {
+    required bool wide,
     required _CrlaPalette pal,
     required int highMax,
     required int lowMax,
@@ -730,38 +797,154 @@ class _CrlaThresholdsScreenState extends State<CrlaThresholdsScreen> {
       if (100 - topAbove > 0) _BarSlice('${topAbove + 1}–100%', 'Top Band', (100 - topAbove).clamp(12, 100), pal.high),
     ];
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _SimpleLegendBar(items: [
-          ('High Emerging', pal.critical),
-          ('Low Band', pal.low),
-          ('Mid Band', pal.warn),
-          ('Top Band', pal.high),
-        ]),
-        const SizedBox(height: 14),
-        _BandMatrixCard(
-          icon: Icons.percent_rounded,
-          title: 'Part 2 · Oral Reading Fluency Bands',
-          subtitle: 'Words read correctly (0–100%), paired with Comprehension cut-offs',
-          onEdit: onEdit,
-          segments: segs,
-          ticks: ['0%', '$highMax%', '$lowMax%', '$topAbove%', '100%'],
-          rows: [
-            _MatrixRow(pal.critical, 'High Emerging', '0–$highMax%', 'Always High Emerging', sourceOf('pct_high_emerging_max')),
-            _MatrixRow(pal.low, 'Low Band', '${highMax + 1}–$lowMax%', 'High Emerging or Developing', sourceOf('pct_low_band_max')),
-            _MatrixRow(
-              pal.warn,
-              'Mid Band',
-              '$midMin–${midBelow - 1}%',
-              'Developing or Transitioning',
-              sourceOf('pct_mid_band_min') != 'default' ? sourceOf('pct_mid_band_min') : sourceOf('pct_mid_band_below'),
-            ),
-            _MatrixRow(pal.high, 'Top Band', '${topAbove + 1}–100%', 'Transitioning or Grade Level', sourceOf('pct_top_band_above')),
-          ],
+    final activeBandIdx = _fluencyBandIndex(
+      _simFluencyPct,
+      highMax: highMax,
+      lowMax: lowMax,
+      midMin: midMin,
+      topAbove: topAbove,
+      midBelow: midBelow,
+    );
+
+    final matrixCard = _BandMatrixCard(
+      icon: Icons.percent_rounded,
+      title: 'Part 2 · Oral Reading Fluency Bands',
+      subtitle: 'Words read correctly (0–100%), paired with Comprehension',
+      footerText: 'Fluency % = (Story words − Miscues) ÷ Story words',
+      fixedHeight: wide ? _kDesktopWorkspaceHeight : null,
+      activeRowIndex: activeBandIdx,
+      onEdit: onEdit,
+      segments: segs,
+      ticks: ['0%', '$highMax%', '$lowMax%', '$topAbove%', '100%'],
+      rows: [
+        _MatrixRow(pal.critical, 'High Emerging', '0–$highMax%', 'Always High Emerging', sourceOf('pct_high_emerging_max')),
+        _MatrixRow(pal.low, 'Low Band', '${highMax + 1}–$lowMax%', 'High Emerging / Developing', sourceOf('pct_low_band_max')),
+        _MatrixRow(
+          pal.warn,
+          'Mid Band',
+          '$midMin–${midBelow - 1}%',
+          'Developing / Transitioning',
+          sourceOf('pct_mid_band_min') != 'default' ? sourceOf('pct_mid_band_min') : sourceOf('pct_mid_band_below'),
         ),
+        _MatrixRow(pal.high, 'Top Band', '${topAbove + 1}–100%', 'Transitioning / Grade Level', sourceOf('pct_top_band_above')),
       ],
     );
+
+    final checkerCard = _FluencyCheckerCard(
+      pal: pal,
+      pct: _simFluencyPct,
+      highMax: highMax,
+      lowMax: lowMax,
+      midMin: midMin,
+      topAbove: topAbove,
+      midBelow: midBelow,
+      fixedHeight: wide ? _kDesktopWorkspaceHeight : null,
+      onChanged: (v) => setState(() => _simFluencyPct = v),
+    );
+
+    if (wide) {
+      return SizedBox(
+        height: _kDesktopWorkspaceHeight,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(flex: 62, child: matrixCard),
+            const SizedBox(width: 16),
+            Expanded(flex: 38, child: checkerCard),
+          ],
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [matrixCard, const SizedBox(height: 16), checkerCard],
+    );
+  }
+
+  Widget _buildComprehensionTab(
+    BuildContext context, {
+    required bool wide,
+    required _CrlaPalette pal,
+    required Map<String, Object?> effective,
+    required int highMax,
+    required int lowMax,
+    required int midMin,
+    required int topAbove,
+    required int midBelow,
+    required String Function(String) sourceOf,
+    required VoidCallback? onEdit,
+  }) {
+    final matrixCard = _ComprehensionMatrixCard(
+      effective: effective,
+      sourceOf: sourceOf,
+      pal: pal,
+      activeSheetKey: _simSheetKey,
+      fixedHeight: wide ? _kDesktopWorkspaceHeight : null,
+      onSelectSheet: (k) {
+        final maxQ = crlaComprehensionSheetTitles[k]!.maxQuestions;
+        setState(() {
+          _simSheetKey = k;
+          if (_simCompCorrect > maxQ) _simCompCorrect = maxQ;
+        });
+      },
+      onEdit: onEdit,
+    );
+
+    final checkerCard = _ComprehensionCheckerCard(
+      pal: pal,
+      effective: effective,
+      sheetKey: _simSheetKey,
+      fluencyPct: _simFluencyPct,
+      compCorrect: _simCompCorrect,
+      highMax: highMax,
+      lowMax: lowMax,
+      midMin: midMin,
+      topAbove: topAbove,
+      midBelow: midBelow,
+      fixedHeight: wide ? _kDesktopWorkspaceHeight : null,
+      onSheetChanged: (k) {
+        final maxQ = crlaComprehensionSheetTitles[k]!.maxQuestions;
+        setState(() {
+          _simSheetKey = k;
+          if (_simCompCorrect > maxQ) _simCompCorrect = maxQ;
+        });
+      },
+      onFluencyChanged: (v) => setState(() => _simFluencyPct = v),
+      onCompChanged: (v) => setState(() => _simCompCorrect = v),
+    );
+
+    if (wide) {
+      return SizedBox(
+        height: _kDesktopWorkspaceHeight,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(flex: 64, child: matrixCard),
+            const SizedBox(width: 16),
+            Expanded(flex: 36, child: checkerCard),
+          ],
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [matrixCard, const SizedBox(height: 16), checkerCard],
+    );
+  }
+
+  int? _fluencyBandIndex(
+    int pct, {
+    required int highMax,
+    required int lowMax,
+    required int midMin,
+    required int topAbove,
+    required int midBelow,
+  }) {
+    if (pct <= highMax) return 0;
+    if (pct <= lowMax) return 1;
+    if (pct >= midMin && pct < midBelow) return 2;
+    if (pct > topAbove) return 3;
+    return null;
   }
 
   String _buildEyebrow(int? schoolId, School? school) {
@@ -881,9 +1064,10 @@ class _MiniCount extends StatelessWidget {
 }
 
 class _SimpleLegendBar extends StatelessWidget {
+  final String heading;
   final List<(String, Color)> items;
 
-  const _SimpleLegendBar({required this.items});
+  const _SimpleLegendBar({required this.heading, required this.items});
 
   @override
   Widget build(BuildContext context) {
@@ -895,39 +1079,145 @@ class _SimpleLegendBar extends StatelessWidget {
         borderRadius: BorderRadius.circular(BasaRadius.medium),
         side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.65)),
       ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-        child: Wrap(
-          spacing: 16,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text(
-              'LEGEND',
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 42),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Wrap(
+              spacing: 16,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  heading,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.8,
+                  ),
+                ),
+                for (final (label, color) in items)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 11,
+                        height: 11,
+                        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(3)),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        label,
+                        style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CardHeader extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback? onEdit;
+
+  const _CardHeader({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    this.onEdit,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Container(
+      color: colors.surfaceContainer,
+      padding: const EdgeInsets.fromLTRB(18, 12, 12, 12),
+      child: Row(
+        children: [
+          Container(
+            width: 34,
+            height: 34,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: colors.primaryContainer.withValues(alpha: 0.7),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Icon(icon, size: 18, color: colors.onPrimaryContainer),
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+                ),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+          if (onEdit != null)
+            TextButton.icon(
+              onPressed: onEdit,
+              icon: const Icon(Icons.edit_outlined, size: 15),
+              label: const Text('Edit'),
+              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CardFooter extends StatelessWidget {
+  final String text;
+
+  const _CardFooter({required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Container(
+      height: 42,
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainer.withValues(alpha: 0.65),
+        border: Border(top: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.45))),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: theme.textTheme.labelSmall?.copyWith(
                 color: colors.onSurfaceVariant,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.8,
+                fontWeight: FontWeight.w600,
               ),
             ),
-            for (final (label, color) in items)
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 11,
-                    height: 11,
-                    decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(3)),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    label,
-                    style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700),
-                  ),
-                ],
-              ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -956,6 +1246,9 @@ class _BandMatrixCard extends StatelessWidget {
   final IconData icon;
   final String title;
   final String subtitle;
+  final String footerText;
+  final double? fixedHeight;
+  final int? activeRowIndex;
   final VoidCallback? onEdit;
   final List<_BarSlice> segments;
   final List<String> ticks;
@@ -965,9 +1258,12 @@ class _BandMatrixCard extends StatelessWidget {
     required this.icon,
     required this.title,
     required this.subtitle,
+    required this.footerText,
     required this.segments,
     required this.ticks,
     required this.rows,
+    this.fixedHeight,
+    this.activeRowIndex,
     this.onEdit,
   });
 
@@ -977,6 +1273,191 @@ class _BandMatrixCard extends StatelessWidget {
     final colors = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
 
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _CardHeader(icon: icon, title: title, subtitle: subtitle, onEdit: onEdit),
+        Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.5)),
+
+        // Annotated Ruler
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: SizedBox(
+                  height: 26,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < segments.length; i++) ...[
+                        if (i > 0) SizedBox(width: 2, child: ColoredBox(color: colors.surfaceContainerLow)),
+                        Expanded(
+                          flex: segments[i].weight.clamp(1, 200),
+                          child: Tooltip(
+                            message: '${segments[i].label}: ${segments[i].range}',
+                            child: Container(
+                              alignment: Alignment.center,
+                              padding: const EdgeInsets.symmetric(horizontal: 4),
+                              color: segments[i].color.withValues(alpha: dark ? 0.88 : 0.85),
+                              child: Text(
+                                segments[i].range,
+                                maxLines: 1,
+                                overflow: TextOverflow.fade,
+                                softWrap: false,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: dark ? const Color(0xFF0A1412) : Colors.white,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 10.5,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 5),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  for (final tk in ticks)
+                    Text(
+                      tk,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+
+        // Compact Column Headers
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 7),
+          decoration: BoxDecoration(
+            color: colors.surfaceContainer,
+            border: Border(
+              top: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.45)),
+              bottom: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.45)),
+            ),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                flex: 4,
+                child: Text(
+                  'BAND',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.7,
+                  ),
+                ),
+              ),
+              Expanded(
+                flex: 3,
+                child: Text(
+                  'RANGE',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.7,
+                  ),
+                ),
+              ),
+              Expanded(
+                flex: 3,
+                child: Text(
+                  'RULE',
+                  textAlign: TextAlign.right,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.7,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        for (var i = 0; i < rows.length; i++) ...[
+          if (i > 0) Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.35)),
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            color: activeRowIndex == i ? rows[i].color.withValues(alpha: dark ? 0.14 : 0.10) : Colors.transparent,
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+            child: Row(
+              children: [
+                Expanded(
+                  flex: 4,
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 10,
+                        height: 10,
+                        decoration: BoxDecoration(color: rows[i].color, borderRadius: BorderRadius.circular(3)),
+                      ),
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 3,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              rows[i].label,
+                              style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                            if (rows[i].source != 'default') _OverridePill(source: rows[i].source),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  flex: 3,
+                  child: Text(
+                    rows[i].range,
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+                Expanded(
+                  flex: 3,
+                  child: Text(
+                    rows[i].note,
+                    textAlign: TextAlign.right,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+
+        if (fixedHeight != null) const Spacer(),
+        _CardFooter(text: footerText),
+      ],
+    );
+
     return Material(
       color: colors.surfaceContainerLow,
       shape: RoundedRectangleBorder(
@@ -984,219 +1465,170 @@ class _BandMatrixCard extends StatelessWidget {
         side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.7)),
       ),
       clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            color: colors.surfaceContainer,
-            padding: const EdgeInsets.fromLTRB(18, 13, 12, 13),
-            child: Row(
-              children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: colors.primaryContainer.withValues(alpha: 0.7),
-                    borderRadius: BorderRadius.circular(9),
-                  ),
-                  child: Icon(icon, size: 18, color: colors.onPrimaryContainer),
-                ),
-                const SizedBox(width: 11),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(title, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800)),
-                      Text(subtitle, style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant)),
-                    ],
-                  ),
-                ),
-                if (onEdit != null)
-                  TextButton.icon(
-                    onPressed: onEdit,
-                    icon: const Icon(Icons.edit_outlined, size: 15),
-                    label: const Text('Edit'),
-                    style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                  ),
-              ],
-            ),
-          ),
-          Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.5)),
+      child: fixedHeight != null ? SizedBox(height: fixedHeight, child: content) : content,
+    );
+  }
+}
 
-          // Annotated Ruler
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 14, 18, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: SizedBox(
-                    height: 26,
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (var i = 0; i < segments.length; i++) ...[
-                          if (i > 0) SizedBox(width: 2, child: ColoredBox(color: colors.surfaceContainerLow)),
-                          Expanded(
-                            flex: segments[i].weight.clamp(1, 200),
-                            child: Tooltip(
-                              message: '${segments[i].label}: ${segments[i].range}',
-                              child: Container(
-                                alignment: Alignment.center,
-                                padding: const EdgeInsets.symmetric(horizontal: 4),
-                                color: segments[i].color.withValues(alpha: dark ? 0.88 : 0.85),
-                                child: Text(
-                                  segments[i].range,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.fade,
-                                  softWrap: false,
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                    color: dark ? const Color(0xFF0A1412) : Colors.white,
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 10.5,
-                                    fontFeatures: const [FontFeature.tabularFigures()],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 5),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    for (final tk in ticks)
-                      Text(
-                        tk,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: colors.onSurfaceVariant,
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w600,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
+class _FluencyCheckerCard extends StatelessWidget {
+  final _CrlaPalette pal;
+  final int pct;
+  final int highMax;
+  final int lowMax;
+  final int midMin;
+  final int topAbove;
+  final int midBelow;
+  final double? fixedHeight;
+  final ValueChanged<int> onChanged;
 
-          // Compact Column Headers
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 7),
-            decoration: BoxDecoration(
-              color: colors.surfaceContainer,
-              border: Border(
-                top: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.45)),
-                bottom: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.45)),
-              ),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  flex: 4,
-                  child: Text(
-                    'BAND',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.7,
-                    ),
-                  ),
-                ),
-                Expanded(
-                  flex: 3,
-                  child: Text(
-                    'RANGE',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.7,
-                    ),
-                  ),
-                ),
-                Expanded(
-                  flex: 3,
-                  child: Text(
-                    'RULE',
-                    textAlign: TextAlign.right,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.7,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+  const _FluencyCheckerCard({
+    required this.pal,
+    required this.pct,
+    required this.highMax,
+    required this.lowMax,
+    required this.midMin,
+    required this.topAbove,
+    required this.midBelow,
+    required this.onChanged,
+    this.fixedHeight,
+  });
 
-          for (var i = 0; i < rows.length; i++) ...[
-            if (i > 0) Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.35)),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-              child: Row(
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+
+    final (String band, String detail, Color accent) = pct <= highMax
+        ? ('High Emerging', 'Always High Emerging Reader (≤ $highMax%)', pal.critical)
+        : pct <= lowMax
+            ? ('Low Band', 'High Emerging or Developing — decided by Comprehension', pal.low)
+            : (pct >= midMin && pct < midBelow)
+                ? ('Mid Band', 'Developing or Transitioning — decided by Comprehension', pal.warn)
+                : pct > topAbove
+                    ? ('Top Band', 'Transitioning or At Grade Level — decided by Comprehension', pal.high)
+                    : ('Between Bands', 'Falls in scoresheet gap between cut-offs', colors.onSurfaceVariant);
+
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const _CardHeader(
+          icon: Icons.speed_rounded,
+          title: 'Live Fluency Checker',
+          subtitle: 'Slide to test a learner’s Part 2 fluency %',
+        ),
+        Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.5)),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
                 children: [
                   Expanded(
-                    flex: 4,
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 10,
-                          height: 10,
-                          decoration: BoxDecoration(color: rows[i].color, borderRadius: BorderRadius.circular(3)),
-                        ),
-                        const SizedBox(width: 9),
-                        Expanded(
-                          child: Wrap(
-                            spacing: 6,
-                            runSpacing: 3,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              Text(
-                                rows[i].label,
-                                style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
-                              ),
-                              if (rows[i].source != 'default') _OverridePill(source: rows[i].source),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                    flex: 3,
                     child: Text(
-                      rows[i].range,
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    flex: 3,
-                    child: Text(
-                      rows[i].note,
-                      textAlign: TextAlign.right,
-                      style: theme.textTheme.bodySmall?.copyWith(
+                      'Words read correctly',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(
                         color: colors.onSurfaceVariant,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w700,
                       ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '$pct%',
+                    style: theme.textTheme.headlineMedium?.copyWith(
+                      fontWeight: FontWeight.w900,
+                      color: accent,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ],
               ),
-            ),
-          ],
-        ],
+              SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  activeTrackColor: accent,
+                  thumbColor: accent,
+                  overlayColor: accent.withValues(alpha: 0.16),
+                ),
+                child: Slider(
+                  value: pct.toDouble(),
+                  min: 0,
+                  max: 100,
+                  divisions: 100,
+                  onChanged: (v) => onChanged(v.round()),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.11),
+                  borderRadius: BorderRadius.circular(BasaRadius.medium),
+                  border: Border.all(color: accent.withValues(alpha: 0.45)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 10,
+                          height: 10,
+                          decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(3)),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            band,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              color: accent,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      detail,
+                      style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurface),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final preset in [15, 40, 62, 88])
+                    ActionChip(
+                      label: Text('$preset%'),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => onChanged(preset),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        if (fixedHeight != null) const Spacer(),
+        const _CardFooter(text: 'Preview only · uses active cut-offs'),
+      ],
+    );
+
+    return Material(
+      color: colors.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(BasaRadius.large),
+        side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.7)),
       ),
+      clipBehavior: Clip.antiAlias,
+      child: fixedHeight != null ? SizedBox(height: fixedHeight, child: content) : content,
     );
   }
 }
@@ -1206,12 +1638,18 @@ class _ComprehensionMatrixCard extends StatelessWidget {
   final Map<String, Object?> effective;
   final String Function(String) sourceOf;
   final _CrlaPalette pal;
+  final String activeSheetKey;
+  final double? fixedHeight;
+  final ValueChanged<String> onSelectSheet;
   final VoidCallback? onEdit;
 
   const _ComprehensionMatrixCard({
     required this.effective,
     required this.sourceOf,
     required this.pal,
+    required this.activeSheetKey,
+    required this.onSelectSheet,
+    this.fixedHeight,
     this.onEdit,
   });
 
@@ -1219,6 +1657,7 @@ class _ComprehensionMatrixCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
 
     Widget cellVal(String value, String source, Color accent) => Column(
           crossAxisAlignment: CrossAxisAlignment.center,
@@ -1239,85 +1678,51 @@ class _ComprehensionMatrixCard extends StatelessWidget {
           ],
         );
 
-    return Material(
-      color: colors.surfaceContainerLow,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(BasaRadius.large),
-        side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.7)),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            color: colors.surfaceContainer,
-            padding: const EdgeInsets.fromLTRB(18, 13, 12, 13),
-            child: Row(
-              children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: colors.primaryContainer.withValues(alpha: 0.7),
-                    borderRadius: BorderRadius.circular(9),
-                  ),
-                  child: Icon(Icons.quiz_outlined, size: 18, color: colors.onPrimaryContainer),
-                ),
-                const SizedBox(width: 11),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Part 2 · Comprehension Cut-offs by Grade',
-                        style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
-                      ),
-                      Text(
-                        'Correct answers needed in each fluency band (Low / Mid / Top)',
-                        style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
-                      ),
-                    ],
-                  ),
-                ),
-                if (onEdit != null)
-                  TextButton.icon(
-                    onPressed: onEdit,
-                    icon: const Icon(Icons.edit_outlined, size: 15),
-                    label: const Text('Edit'),
-                    style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                  ),
-              ],
-            ),
-          ),
-          Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.5)),
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _CardHeader(
+          icon: Icons.quiz_outlined,
+          title: 'Part 2 · Comprehension Cut-offs by Grade',
+          subtitle: 'Click a row to test it in the Live Profile Checker',
+          onEdit: onEdit,
+        ),
+        Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.5)),
 
-          LayoutBuilder(
-            builder: (context, box) {
-              final wide = box.maxWidth >= 700;
-              final entries = crlaComprehensionSheetTitles.entries.toList();
+        LayoutBuilder(
+          builder: (context, box) {
+            final wideTable = box.maxWidth >= 560;
+            final entries = crlaComprehensionSheetTitles.entries.toList();
 
-              if (!wide) {
-                return Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (var i = 0; i < entries.length; i++) ...[
-                        if (i > 0) const SizedBox(height: 10),
-                        () {
-                          final k = entries[i].key;
-                          final info = entries[i].value;
-                          final hVal = effective['${k}_h'];
-                          final d2Val = effective['${k}_d2'];
-                          final gVal = effective['${k}_g'];
-                          final modVal = effective['${k}_moderate_is_low_emerging'] == true;
-                          return Container(
+            if (!wideTable) {
+              return Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = 0; i < entries.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 10),
+                      () {
+                        final k = entries[i].key;
+                        final info = entries[i].value;
+                        final hVal = effective['${k}_h'];
+                        final d2Val = effective['${k}_d2'];
+                        final gVal = effective['${k}_g'];
+                        final modVal = effective['${k}_moderate_is_low_emerging'] == true;
+                        final selected = k == activeSheetKey;
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(BasaRadius.medium),
+                          onTap: () => onSelectSheet(k),
+                          child: Container(
                             padding: const EdgeInsets.all(12),
                             decoration: BoxDecoration(
-                              color: colors.surfaceContainer,
+                              color: selected ? colors.primaryContainer.withValues(alpha: 0.25) : colors.surfaceContainer,
                               borderRadius: BorderRadius.circular(BasaRadius.medium),
-                              border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.45)),
+                              border: Border.all(
+                                color: selected
+                                    ? colors.primary.withValues(alpha: 0.65)
+                                    : colors.outlineVariant.withValues(alpha: 0.45),
+                              ),
                             ),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1344,115 +1749,139 @@ class _ComprehensionMatrixCard extends StatelessWidget {
                                 ),
                               ],
                             ),
-                          );
-                        }(),
-                      ],
+                          ),
+                        );
+                      }(),
+                    ],
+                  ],
+                ),
+              );
+            }
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
+                  decoration: BoxDecoration(
+                    color: colors.surfaceContainer,
+                    border: Border(bottom: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.45))),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        flex: 34,
+                        child: Text(
+                          'GRADE / TEST',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.7,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 12,
+                        child: Text(
+                          'ITEMS',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.7,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 16,
+                        child: Text(
+                          'HIGH EM.',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: pal.critical,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 16,
+                        child: Text(
+                          'DEVELOPING',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: pal.warn,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 16,
+                        child: Text(
+                          'GRADE LVL',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: pal.high,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 16,
+                        child: Text(
+                          'MOD = LOW',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                      ),
                     ],
                   ),
-                );
-              }
-
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
-                    decoration: BoxDecoration(
-                      color: colors.surfaceContainer,
-                      border: Border(bottom: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.45))),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          flex: 34,
-                          child: Text(
-                            'GRADE / TEST',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: colors.onSurfaceVariant,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.7,
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          flex: 12,
-                          child: Text(
-                            'ITEMS',
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: colors.onSurfaceVariant,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.7,
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          flex: 16,
-                          child: Text(
-                            'HIGH EMERGING',
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: pal.critical,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.5,
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          flex: 16,
-                          child: Text(
-                            'DEVELOPING',
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: pal.warn,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.5,
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          flex: 16,
-                          child: Text(
-                            'GRADE LEVEL',
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: pal.high,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.5,
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          flex: 18,
-                          child: Text(
-                            'MOD. = LOW EM.',
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: colors.onSurfaceVariant,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.5,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  for (var i = 0; i < entries.length; i++) ...[
-                    if (i > 0) Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.35)),
-                    () {
-                      final k = entries[i].key;
-                      final info = entries[i].value;
-                      final modKey = '${k}_moderate_is_low_emerging';
-                      final modYes = effective[modKey] == true;
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                ),
+                for (var i = 0; i < entries.length; i++) ...[
+                  if (i > 0) Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.35)),
+                  () {
+                    final k = entries[i].key;
+                    final info = entries[i].value;
+                    final modKey = '${k}_moderate_is_low_emerging';
+                    final modYes = effective[modKey] == true;
+                    final selected = k == activeSheetKey;
+                    return InkWell(
+                      onTap: () => onSelectSheet(k),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 140),
+                        color: selected ? colors.primaryContainer.withValues(alpha: dark ? 0.24 : 0.28) : Colors.transparent,
+                        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
                         child: Row(
                           children: [
                             Expanded(
                               flex: 34,
-                              child: Text(
-                                info.title,
-                                style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
+                              child: Row(
+                                children: [
+                                  if (selected)
+                                    Container(
+                                      width: 4,
+                                      height: 18,
+                                      margin: const EdgeInsets.only(right: 8),
+                                      decoration: BoxDecoration(
+                                        color: colors.primary,
+                                        borderRadius: BorderRadius.circular(99),
+                                      ),
+                                    ),
+                                  Expanded(
+                                    child: Text(
+                                      info.title,
+                                      style: theme.textTheme.bodyMedium?.copyWith(
+                                        fontWeight: selected ? FontWeight.w800 : FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                             Expanded(
@@ -1479,7 +1908,7 @@ class _ComprehensionMatrixCard extends StatelessWidget {
                               child: cellVal('≥ ${effective['${k}_g']}/${info.maxQuestions}', sourceOf('${k}_g'), pal.high),
                             ),
                             Expanded(
-                              flex: 18,
+                              flex: 16,
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
@@ -1497,15 +1926,215 @@ class _ComprehensionMatrixCard extends StatelessWidget {
                             ),
                           ],
                         ),
-                      );
-                    }(),
-                  ],
+                      ),
+                    );
+                  }(),
                 ],
-              );
-            },
-          ),
-        ],
+              ],
+            );
+          },
+        ),
+        if (fixedHeight != null) const Spacer(),
+        const _CardFooter(text: 'MOD = LOW: Part 1 Moderate Refresher maps to Low Emerging'),
+      ],
+    );
+
+    return Material(
+      color: colors.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(BasaRadius.large),
+        side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.7)),
       ),
+      clipBehavior: Clip.antiAlias,
+      child: fixedHeight != null ? SizedBox(height: fixedHeight, child: content) : content,
+    );
+  }
+}
+
+class _ComprehensionCheckerCard extends StatelessWidget {
+  final _CrlaPalette pal;
+  final Map<String, Object?> effective;
+  final String sheetKey;
+  final int fluencyPct;
+  final int compCorrect;
+  final int highMax;
+  final int lowMax;
+  final int midMin;
+  final int topAbove;
+  final int midBelow;
+  final double? fixedHeight;
+  final ValueChanged<String> onSheetChanged;
+  final ValueChanged<int> onFluencyChanged;
+  final ValueChanged<int> onCompChanged;
+
+  const _ComprehensionCheckerCard({
+    required this.pal,
+    required this.effective,
+    required this.sheetKey,
+    required this.fluencyPct,
+    required this.compCorrect,
+    required this.highMax,
+    required this.lowMax,
+    required this.midMin,
+    required this.topAbove,
+    required this.midBelow,
+    required this.onSheetChanged,
+    required this.onFluencyChanged,
+    required this.onCompChanged,
+    this.fixedHeight,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final sheet = crlaComprehensionSheetTitles[sheetKey]!;
+    final maxQ = sheet.maxQuestions;
+    final comp = compCorrect.clamp(0, maxQ);
+
+    final h = (effective['${sheetKey}_h'] as num?)?.toInt() ?? 2;
+    final d2 = (effective['${sheetKey}_d2'] as num?)?.toInt() ?? 3;
+    final g = (effective['${sheetKey}_g'] as num?)?.toInt() ?? 4;
+
+    // Mirrors CrlaThresholds reading profile logic verbatim.
+    final (String profile, Color accent) = () {
+      if (fluencyPct <= highMax || (fluencyPct > highMax && fluencyPct <= lowMax && comp <= h)) {
+        return ('High Emerging Reader', pal.critical);
+      }
+      if ((fluencyPct > highMax && fluencyPct < midMin && comp >= h + 1) ||
+          (fluencyPct > lowMax && fluencyPct < midBelow && comp <= d2)) {
+        return ('Developing Reader', pal.low);
+      }
+      if ((fluencyPct >= midMin && fluencyPct < midBelow && comp >= d2 + 1) ||
+          (fluencyPct > topAbove && comp <= g - 1)) {
+        return ('Transitioning Reader', pal.warn);
+      }
+      if (fluencyPct > topAbove && comp >= g) {
+        return ('Reading At Grade Level', pal.high);
+      }
+      return ('No profile (scoresheet gap)', colors.onSurfaceVariant);
+    }();
+
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const _CardHeader(
+          icon: Icons.fact_check_outlined,
+          title: 'Live Profile Checker',
+          subtitle: 'Combine Fluency % + Comprehension',
+        ),
+        Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.5)),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final entry in crlaComprehensionSheetTitles.entries)
+                    ChoiceChip(
+                      label: Text(entry.value.shortLabel),
+                      selected: entry.key == sheetKey,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) => onSheetChanged(entry.key),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Fluency',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(color: colors.onSurfaceVariant, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text('$fluencyPct%', style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800)),
+                ],
+              ),
+              SliderTheme(
+                data: SliderTheme.of(context).copyWith(trackHeight: 4),
+                child: Slider(
+                  value: fluencyPct.toDouble(),
+                  min: 0,
+                  max: 100,
+                  divisions: 100,
+                  onChanged: (v) => onFluencyChanged(v.round()),
+                ),
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Comprehension',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(color: colors.onSurfaceVariant, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text('$comp / $maxQ', style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800)),
+                ],
+              ),
+              SliderTheme(
+                data: SliderTheme.of(context).copyWith(trackHeight: 4),
+                child: Slider(
+                  value: comp.toDouble(),
+                  min: 0,
+                  max: maxQ.toDouble(),
+                  divisions: maxQ,
+                  onChanged: (v) => onCompChanged(v.round()),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.11),
+                  borderRadius: BorderRadius.circular(BasaRadius.medium),
+                  border: Border.all(color: accent.withValues(alpha: 0.45)),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(3)),
+                    ),
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: Text(
+                        profile,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          color: accent,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (fixedHeight != null) const Spacer(),
+        _CardFooter(text: '${sheet.title} · H≤$h, D≤$d2, G≥$g'),
+      ],
+    );
+
+    return Material(
+      color: colors.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(BasaRadius.large),
+        side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.7)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: fixedHeight != null ? SizedBox(height: fixedHeight, child: content) : content,
     );
   }
 }
@@ -1542,12 +2171,16 @@ class _CustomizedSummaryCard extends StatelessWidget {
   final List<String> keys;
   final Map<String, Object?> effective;
   final String Function(String) sourceOf;
+  final ScrollController scrollController;
+  final double? fixedHeight;
   final VoidCallback? onEdit;
 
   const _CustomizedSummaryCard({
     required this.keys,
     required this.effective,
     required this.sourceOf,
+    required this.scrollController,
+    this.fixedHeight,
     this.onEdit,
   });
 
@@ -1555,6 +2188,82 @@ class _CustomizedSummaryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+
+    Widget rowList() => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < keys.length; i++) ...[
+              if (i > 0) Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.35)),
+              () {
+                final meta = crlaThresholdMetaFor(keys[i]);
+                final src = sourceOf(keys[i]);
+                return Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              meta.group.label.toUpperCase(),
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: colors.primary,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.6,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(meta.title, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700)),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Text(
+                        meta.formatValue(effective[keys[i]]),
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                          color: colors.primary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      _OverridePill(source: src),
+                    ],
+                  ),
+                );
+              }(),
+            ],
+          ],
+        );
+
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _CardHeader(
+          icon: Icons.tune_rounded,
+          title: 'Customized Cut-offs (${keys.length})',
+          subtitle: 'Active overrides replacing DepEd default cut-offs',
+          onEdit: onEdit,
+        ),
+        Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.5)),
+        if (fixedHeight != null)
+          Expanded(
+            child: Scrollbar(
+              controller: scrollController,
+              thumbVisibility: keys.length > 5,
+              child: SingleChildScrollView(
+                controller: scrollController,
+                child: rowList(),
+              ),
+            ),
+          )
+        else
+          rowList(),
+        _CardFooter(text: 'Showing ${keys.length} customized ${keys.length == 1 ? 'cut-off' : 'cut-offs'}'),
+      ],
+    );
+
     return Material(
       color: colors.surfaceContainerLow,
       shape: RoundedRectangleBorder(
@@ -1562,77 +2271,7 @@ class _CustomizedSummaryCard extends StatelessWidget {
         side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.7)),
       ),
       clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            color: colors.surfaceContainer,
-            padding: const EdgeInsets.fromLTRB(18, 13, 12, 13),
-            child: Row(
-              children: [
-                Icon(Icons.tune_rounded, size: 18, color: colors.primary),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Customized Cut-offs (${keys.length})',
-                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
-                  ),
-                ),
-                if (onEdit != null)
-                  TextButton.icon(
-                    onPressed: onEdit,
-                    icon: const Icon(Icons.edit_outlined, size: 15),
-                    label: const Text('Edit'),
-                    style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                  ),
-              ],
-            ),
-          ),
-          Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.5)),
-          for (var i = 0; i < keys.length; i++) ...[
-            if (i > 0) Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.35)),
-            () {
-              final meta = crlaThresholdMetaFor(keys[i]);
-              final src = sourceOf(keys[i]);
-              return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            meta.group.label.toUpperCase(),
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: colors.primary,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.6,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(meta.title, style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700)),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Text(
-                      meta.formatValue(effective[keys[i]]),
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        color: colors.primary,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    _OverridePill(source: src),
-                  ],
-                ),
-              );
-            }(),
-          ],
-        ],
-      ),
+      child: fixedHeight != null ? SizedBox(height: fixedHeight, child: content) : content,
     );
   }
 }
