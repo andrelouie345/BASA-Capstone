@@ -178,6 +178,33 @@ class AdminAralRosterEditor extends AralRosterEditor {
   }
 
   @override
+  Future<bool> updateSchoolFromResults(BuildContext context, int schoolId, String schoolYear) async {
+    final aral = vmsOf(context).aral;
+    if (!await confirm(
+          context,
+          title: 'Update the school roster for $schoolYear?',
+          body: "BASA reads every learner's newest CRLA and Phil-IRI results across the school: programs can update, "
+              'and learners who now read at grade level exit ARAL.',
+          action: 'Update school',
+        ) ||
+        !context.mounted) {
+      return false;
+    }
+    final r = await runAction(
+      context,
+      () => aral.applySchoolResults(schoolId: schoolId, schoolYear: schoolYear),
+      where: 'AralRoster',
+    );
+    if (r == null || !context.mounted) return false;
+    await showTextDialog(
+      context,
+      title: r.length == 1 ? '1 learner checked' : '${r.length} learners checked',
+      text: r.isEmpty ? 'Nothing to update.' : r.map((u) => '${_updateLabel(u.kind)}: ${u.reason}').join('\n'),
+    );
+    return r.isNotEmpty;
+  }
+
+  @override
   Future<bool> enrollmentActions(BuildContext context, AralEnrollment e) async {
     final aral = vmsOf(context).aral;
     final active = e.status == AralStatus.active;

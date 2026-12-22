@@ -10,7 +10,9 @@
 import 'package:flutter/material.dart';
 
 import '../aral/aral_settings_screen.dart';
+import '../aral/checkin_view.dart';
 import '../aral/classes_screen.dart';
+import '../aral/irip_view.dart';
 import '../aral/learner_aral_screen.dart';
 import '../aral/learner_pick_screen.dart';
 import '../aral/materials_screen.dart';
@@ -438,8 +440,8 @@ Widget _row32(BuildContext _) => const PhilIriContentScreen();
 Widget _row33(BuildContext _) => const PhilIriThresholdsScreen();
 Widget _row36(BuildContext _) => const AralClassesScreen();
 Widget _row37(BuildContext _) => const AralSessionsScreen();
-Widget _row39(BuildContext _) => const AralLearnerPickScreen(title: 'Check-ins', tab: LearnerAralTab.checkins);
-Widget _row38(BuildContext _) => const AralLearnerPickScreen(title: 'IRIP', tab: LearnerAralTab.irip);
+Widget _row39(BuildContext _) => const CheckinsHubScreen();
+Widget _row38(BuildContext _) => const IripHubScreen();
 Widget _row34(BuildContext _) => const AralRosterScreen();
 Widget _row35(BuildContext _) => const AralTutorsScreen();
 Widget _row41(BuildContext _) => const AralMaterialsScreen();
