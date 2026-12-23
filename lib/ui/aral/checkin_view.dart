@@ -356,6 +356,74 @@ class _CheckinsHubScreenState extends State<CheckinsHubScreen> {
               final s32Taken = eligibleRows.where((r) => r.after32 != null).length;
               final s32Met = eligibleRows.where((r) => r.after32 != null && r.after32!.complete && r.after32!.passed).length;
 
+              final metCount = eligibleRows.where((r) => r.matchesStatus(_CheckinStatusFilter.met)).length;
+              final notMetCount = eligibleRows.where((r) => r.matchesStatus(_CheckinStatusFilter.notMet)).length;
+              final inProgCount = eligibleRows.where((r) => r.matchesStatus(_CheckinStatusFilter.inProgress)).length;
+              final notTakenCount = eligibleRows.where((r) => r.matchesStatus(_CheckinStatusFilter.notTaken)).length;
+              final assessedCount = eligibleRows.length - notTakenCount;
+              final assessedPct = eligibleRows.isEmpty ? 0 : ((assessedCount / eligibleRows.length) * 100).round();
+
+              final summaryCard = eligibleRows.isEmpty
+                  ? null
+                  : BasaDistributionSummaryCard(
+                      heroValue: '$assessedCount/${eligibleRows.length}',
+                      badgeLabel: '$assessedPct% taken',
+                      badgeTone: assessedPct == 100 ? StatusTone.good : StatusTone.neutral,
+                      badgeIcon: assessedPct == 100
+                          ? Icons.check_circle_outline_rounded
+                          : Icons.checklist_outlined,
+                      stats: [
+                        BasaDistributionStat(value: '${eligibleRows.length}', label: 'Eligible (KS2–3)'),
+                        BasaDistributionStat(value: '${payload.passPct}%', label: 'Pass Cut-off'),
+                      ],
+                      footnote: 'S${payload.cp1Session}: $s16Taken taken ($s16Met met) · S${payload.cp2Session}: $s32Taken taken ($s32Met met)',
+                      distributionTitle: 'CHECKPOINT OUTCOME DISTRIBUTION',
+                      calloutText: notMetCount > 0 ? '$notMetCount not met' : null,
+                      calloutColor: colors.error,
+                      totalCount: eligibleRows.length,
+                      segments: [
+                        BasaDistributionSegment(
+                          label: 'Met',
+                          count: metCount,
+                          color: colors.tertiary,
+                          selected: _statusFilter == _CheckinStatusFilter.met,
+                          onTap: () => setState(() => _statusFilter =
+                              _statusFilter == _CheckinStatusFilter.met ? _CheckinStatusFilter.all : _CheckinStatusFilter.met),
+                        ),
+                        BasaDistributionSegment(
+                          label: 'In progress',
+                          count: inProgCount,
+                          color: _amberAccent(context),
+                          selected: _statusFilter == _CheckinStatusFilter.inProgress,
+                          onTap: () => setState(() => _statusFilter = _statusFilter == _CheckinStatusFilter.inProgress
+                              ? _CheckinStatusFilter.all
+                              : _CheckinStatusFilter.inProgress),
+                          showZero: false,
+                        ),
+                        BasaDistributionSegment(
+                          label: 'Not met',
+                          count: notMetCount,
+                          color: colors.error,
+                          emphasisColor: notMetCount > 0 ? colors.error : null,
+                          selected: _statusFilter == _CheckinStatusFilter.notMet,
+                          onTap: () => setState(() => _statusFilter = _statusFilter == _CheckinStatusFilter.notMet
+                              ? _CheckinStatusFilter.all
+                              : _CheckinStatusFilter.notMet),
+                        ),
+                        BasaDistributionSegment(
+                          label: 'Not taken',
+                          count: notTakenCount,
+                          color: colors.outline,
+                          barColor: colors.surfaceContainerHighest,
+                          selected: _statusFilter == _CheckinStatusFilter.notTaken,
+                          onTap: () => setState(() => _statusFilter = _statusFilter == _CheckinStatusFilter.notTaken
+                              ? _CheckinStatusFilter.all
+                              : _CheckinStatusFilter.notTaken),
+                          showZero: false,
+                        ),
+                      ],
+                    );
+
               // 1. Borderless Header + Funnel Summary
               final header = LayoutBuilder(
                 builder: (context, box) {
@@ -751,10 +819,14 @@ class _CheckinsHubScreenState extends State<CheckinsHubScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     header,
-                    const SizedBox(height: 14),
+                    if (summaryCard != null) ...[
+                      const SizedBox(height: 12),
+                      summaryCard,
+                    ],
+                    const SizedBox(height: 12),
                     if (allRows.isNotEmpty) ...[
                       filterBar,
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 12),
                     ],
                     Expanded(child: bodyContent()),
                   ],
@@ -765,10 +837,14 @@ class _CheckinsHubScreenState extends State<CheckinsHubScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   header,
-                  const SizedBox(height: 14),
+                  if (summaryCard != null) ...[
+                    const SizedBox(height: 12),
+                    summaryCard,
+                  ],
+                  const SizedBox(height: 12),
                   if (allRows.isNotEmpty) ...[
                     filterBar,
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 12),
                   ],
                   bodyContent(),
                 ],

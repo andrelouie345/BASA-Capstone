@@ -369,9 +369,71 @@ class _IripHubScreenState extends State<IripHubScreen> {
                     filtered.first;
               }
 
-              final activeCycles = eligibleRows.where((r) => r.started && !r.cycleDone).length;
+              final activeCycles = eligibleRows.where((r) => r.started && !r.cycleDone && !r.awaitingRating).length;
               final awaitingRating = eligibleRows.where((r) => r.awaitingRating).length;
+              final cycleDoneCount = eligibleRows.where((r) => r.cycleDone).length;
               final notStarted = eligibleRows.where((r) => !r.started).length;
+              final startedCount = eligibleRows.length - notStarted;
+              final startedPct = eligibleRows.isEmpty ? 0 : ((startedCount / eligibleRows.length) * 100).round();
+
+              final colors = Theme.of(context).colorScheme;
+              final summaryCard = eligibleRows.isEmpty
+                  ? null
+                  : BasaDistributionSummaryCard(
+                      heroValue: '$startedCount/${eligibleRows.length}',
+                      badgeLabel: '$startedPct% started',
+                      badgeTone: startedPct == 100 ? StatusTone.good : StatusTone.neutral,
+                      badgeIcon: startedPct == 100 ? Icons.check_circle_outline_rounded : Icons.flag_outlined,
+                      stats: [
+                        BasaDistributionStat(value: '${eligibleRows.length}', label: 'Eligible (KS2–3)'),
+                        BasaDistributionStat(value: '${payload.iripWeeks}w', label: 'Cycle Length'),
+                      ],
+                      footnote: '$activeCycles on track · $awaitingRating awaiting rating · $cycleDoneCount cycle done',
+                      distributionTitle: 'IRIP CYCLE STATUS DISTRIBUTION',
+                      calloutText: awaitingRating > 0 ? '$awaitingRating need rating' : null,
+                      calloutColor: _iripAmber(context),
+                      totalCount: eligibleRows.length,
+                      segments: [
+                        BasaDistributionSegment(
+                          label: 'Cycle done',
+                          count: cycleDoneCount,
+                          color: colors.tertiary,
+                          selected: _statusFilter == _IripStatusFilter.cycleDone,
+                          onTap: () => setState(() => _statusFilter =
+                              _statusFilter == _IripStatusFilter.cycleDone ? _IripStatusFilter.all : _IripStatusFilter.cycleDone),
+                          showZero: false,
+                        ),
+                        BasaDistributionSegment(
+                          label: 'Active',
+                          count: activeCycles,
+                          color: colors.primary,
+                          selected: _statusFilter == _IripStatusFilter.active,
+                          onTap: () => setState(() => _statusFilter =
+                              _statusFilter == _IripStatusFilter.active ? _IripStatusFilter.all : _IripStatusFilter.active),
+                        ),
+                        BasaDistributionSegment(
+                          label: 'Needs rating',
+                          count: awaitingRating,
+                          color: _iripAmber(context),
+                          emphasisColor: awaitingRating > 0 ? _iripAmber(context) : null,
+                          selected: _statusFilter == _IripStatusFilter.needsRating,
+                          onTap: () => setState(() => _statusFilter = _statusFilter == _IripStatusFilter.needsRating
+                              ? _IripStatusFilter.all
+                              : _IripStatusFilter.needsRating),
+                        ),
+                        BasaDistributionSegment(
+                          label: 'Not started',
+                          count: notStarted,
+                          color: colors.outline,
+                          barColor: colors.surfaceContainerHighest,
+                          selected: _statusFilter == _IripStatusFilter.notStarted,
+                          onTap: () => setState(() => _statusFilter = _statusFilter == _IripStatusFilter.notStarted
+                              ? _IripStatusFilter.all
+                              : _IripStatusFilter.notStarted),
+                          showZero: false,
+                        ),
+                      ],
+                    );
 
               final header = _IripHubHeader(
                 eyebrow: _buildEyebrow(payload.school),
@@ -433,6 +495,10 @@ class _IripHubScreenState extends State<IripHubScreen> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           header,
+                          if (summaryCard != null) ...[
+                            const SizedBox(height: 10),
+                            summaryCard,
+                          ],
                           const SizedBox(height: 10),
                           toolbar,
                           const SizedBox(height: 12),
@@ -501,6 +567,7 @@ class _IripHubScreenState extends State<IripHubScreen> {
                 maxWidth: 900,
                 children: [
                   header,
+                  ?summaryCard,
                   toolbar,
                   if (filtered.isEmpty)
                     const EmptyNote('No learners match the current filters.', icon: Icons.filter_list_off_rounded)

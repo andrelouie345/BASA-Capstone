@@ -226,6 +226,8 @@ void main() {
     expect(find.text('Not observed'), findsOneWidget);
 
     // 1-tap rate Observed -> unlocks suggested next target and Add Week 2 button
+    await tester.ensureVisible(find.text('Observed'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Observed'));
     await _settle(tester);
 

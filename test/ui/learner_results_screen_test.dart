@@ -333,6 +333,8 @@ void main() {
     expect(tester.takeException(), isNull);
 
     // Open Screen 2 (LearnerResultsScreen) on phone dark mode and verify zero overflow.
+    await tester.ensureVisible(find.text('View report card').first);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('View report card').first);
     await _waitUntil(tester, () => find.text('ROUND PROGRESSION').evaluate().isNotEmpty);
     expect(find.byType(LearnerResultsScreen), findsOneWidget);

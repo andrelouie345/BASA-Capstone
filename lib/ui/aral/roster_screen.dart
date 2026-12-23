@@ -490,6 +490,71 @@ class _AralRosterScreenState extends State<AralRosterScreen> {
                     : null,
               );
 
+              final colors = Theme.of(context).colorScheme;
+              final placedActiveCount = (activeCount - waitingCount).clamp(0, activeCount);
+              final activePct = allEntries.isEmpty ? 0 : ((activeCount / allEntries.length) * 100).round();
+
+              final summaryCard = allEntries.isEmpty
+                  ? null
+                  : BasaDistributionSummaryCard(
+                      heroValue: '$activeCount/${allEntries.length}',
+                      badgeLabel: '$activePct% active',
+                      badgeTone: waitingCount == 0 && activeCount > 0 ? StatusTone.good : StatusTone.neutral,
+                      badgeIcon: waitingCount == 0 && activeCount > 0
+                          ? Icons.check_circle_outline_rounded
+                          : Icons.how_to_reg_outlined,
+                      stats: [
+                        BasaDistributionStat(value: '${allEntries.length}', label: 'Total Enrolled'),
+                        BasaDistributionStat(value: '$referredCount', label: 'Referred'),
+                      ],
+                      footnote: '$placedActiveCount placed in classes · $waitingCount waiting · $exitedCount exited',
+                      distributionTitle: 'ARAL ENROLLMENT STATUS DISTRIBUTION',
+                      calloutText: waitingCount > 0 ? '$waitingCount waiting for class' : null,
+                      calloutColor: _rosterAmber(context),
+                      totalCount: allEntries.length,
+                      segments: [
+                        BasaDistributionSegment(
+                          label: 'Placed Active',
+                          count: placedActiveCount,
+                          color: colors.tertiary,
+                          selected: _statusFilter == _RosterStatusFilter.active,
+                          onTap: () => setState(() {
+                            _statusFilter = _statusFilter == _RosterStatusFilter.active
+                                ? _RosterStatusFilter.all
+                                : _RosterStatusFilter.active;
+                            _page = 0;
+                          }),
+                        ),
+                        BasaDistributionSegment(
+                          label: 'Waiting',
+                          count: waitingCount,
+                          color: _rosterAmber(context),
+                          emphasisColor: waitingCount > 0 ? _rosterAmber(context) : null,
+                          selected: _statusFilter == _RosterStatusFilter.waiting,
+                          onTap: () => setState(() {
+                            _statusFilter = _statusFilter == _RosterStatusFilter.waiting
+                                ? _RosterStatusFilter.all
+                                : _RosterStatusFilter.waiting;
+                            _page = 0;
+                          }),
+                        ),
+                        BasaDistributionSegment(
+                          label: 'Exited',
+                          count: exitedCount,
+                          color: colors.outline,
+                          barColor: colors.surfaceContainerHighest,
+                          selected: _statusFilter == _RosterStatusFilter.exited,
+                          onTap: () => setState(() {
+                            _statusFilter = _statusFilter == _RosterStatusFilter.exited
+                                ? _RosterStatusFilter.all
+                                : _RosterStatusFilter.exited;
+                            _page = 0;
+                          }),
+                          showZero: false,
+                        ),
+                      ],
+                    );
+
               final programBar = allEntries.isEmpty
                   ? null
                   : _ProgramBreakdownBar(
@@ -565,6 +630,10 @@ class _AralRosterScreenState extends State<AralRosterScreen> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           header,
+                          if (summaryCard != null) ...[
+                            const SizedBox(height: 10),
+                            summaryCard,
+                          ],
                           if (programBar != null) ...[
                             const SizedBox(height: 10),
                             programBar,
@@ -627,6 +696,7 @@ class _AralRosterScreenState extends State<AralRosterScreen> {
                 maxWidth: 900,
                 children: [
                   header,
+                  ?summaryCard,
                   ?programBar,
                   toolbar,
                   if (allEntries.isEmpty)

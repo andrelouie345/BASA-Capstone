@@ -263,14 +263,23 @@ void main() {
     expect(find.text('Independent'), findsWidgets);
     expect(find.text('Bautista, Ben'), findsOneWidget);
 
-    // Pagination (12 per page -> Showing 1–12 of 14).
-    expect(find.text('Showing 1–12 of 14'), findsOneWidget);
+    // Pagination (10 per page -> Showing 1–10 of 14).
+    expect(find.text('Showing 1–10 of 14'), findsOneWidget);
     expect(find.text('Ocampo, Nia'), findsNothing);
     await tester.ensureVisible(find.text('Next'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Next'));
     await _settle(tester);
-    expect(find.text('Showing 13–14 of 14'), findsOneWidget);
+    expect(find.text('Showing 11–14 of 14'), findsOneWidget);
+    expect(find.text('Lim, Ken'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Ocampo, Nia'),
+      120,
+      scrollable: find.descendant(
+        of: find.byType(ListView),
+        matching: find.byType(Scrollable),
+      ),
+    );
     expect(find.text('Ocampo, Nia'), findsOneWidget);
 
     // Filter chip: Independent (1).

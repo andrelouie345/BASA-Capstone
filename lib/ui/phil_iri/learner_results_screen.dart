@@ -1991,6 +1991,109 @@ class _LearnerResultsPickScreenState extends State<LearnerResultsPickScreen> {
                                 ),
                       ),
                       const SizedBox(height: 16),
+                      () {
+                        final colors = Theme.of(context).colorScheme;
+                        final total = sectionData.rows.length;
+                        final assessed = sectionData.rows.where((r) => r.isAssessed).length;
+                        final gstTaken = sectionData.rows.where((r) => r.gst != null).length;
+                        final indCount = filterCounts[_EndResultFilter.ofLevel(PhilIriLevel.independent)] ?? 0;
+                        final instCount = filterCounts[_EndResultFilter.ofLevel(PhilIriLevel.instructional)] ?? 0;
+                        final frustCount = filterCounts[_EndResultFilter.ofLevel(PhilIriLevel.frustration)] ?? 0;
+                        final struggCount = filterCounts[_EndResultFilter.ofLevel(PhilIriLevel.struggling)] ?? 0;
+                        final nonReaderCount = filterCounts[_EndResultFilter.ofLevel(PhilIriLevel.nonReader)] ?? 0;
+                        final needsSupport = frustCount + struggCount + nonReaderCount;
+                        final notAssessed = filterCounts[_EndResultFilter.notAssessed] ?? 0;
+                        final pct = total == 0 ? 0 : ((assessed / total) * 100).round();
+
+                        return BasaDistributionSummaryCard(
+                          heroValue: '$assessed/$total',
+                          badgeLabel: '$pct% assessed',
+                          badgeTone: pct == 100 && total > 0 ? StatusTone.good : StatusTone.neutral,
+                          badgeIcon: pct == 100 && total > 0
+                              ? Icons.check_circle_outline_rounded
+                              : Icons.how_to_reg_outlined,
+                          stats: [
+                            BasaDistributionStat(value: '$total', label: 'Total Learners'),
+                            BasaDistributionStat(value: '$gstTaken', label: 'GST Taken'),
+                          ],
+                          footnote: '$indCount independent · $instCount instructional · $needsSupport need support',
+                          distributionTitle: 'SECTION END RESULT DISTRIBUTION',
+                          calloutText: needsSupport > 0 ? '$needsSupport need support' : null,
+                          calloutColor: colors.error,
+                          totalCount: total,
+                          segments: [
+                            BasaDistributionSegment(
+                              label: 'Independent',
+                              count: indCount,
+                              color: colors.tertiary,
+                              selected: _filter == _EndResultFilter.ofLevel(PhilIriLevel.independent),
+                              onTap: () => setState(() {
+                                _filter = _EndResultFilter.ofLevel(PhilIriLevel.independent);
+                                _page = 0;
+                              }),
+                            ),
+                            BasaDistributionSegment(
+                              label: 'Instructional',
+                              count: instCount,
+                              color: colors.secondary,
+                              selected: _filter == _EndResultFilter.ofLevel(PhilIriLevel.instructional),
+                              onTap: () => setState(() {
+                                _filter = _EndResultFilter.ofLevel(PhilIriLevel.instructional);
+                                _page = 0;
+                              }),
+                            ),
+                            BasaDistributionSegment(
+                              label: 'Frustration',
+                              count: frustCount,
+                              color: colors.error,
+                              emphasisColor: frustCount > 0 ? colors.error : null,
+                              selected: _filter == _EndResultFilter.ofLevel(PhilIriLevel.frustration),
+                              onTap: () => setState(() {
+                                _filter = _EndResultFilter.ofLevel(PhilIriLevel.frustration);
+                                _page = 0;
+                              }),
+                              showZero: false,
+                            ),
+                            BasaDistributionSegment(
+                              label: 'Struggling',
+                              count: struggCount,
+                              color: colors.error,
+                              emphasisColor: struggCount > 0 ? colors.error : null,
+                              selected: _filter == _EndResultFilter.ofLevel(PhilIriLevel.struggling),
+                              onTap: () => setState(() {
+                                _filter = _EndResultFilter.ofLevel(PhilIriLevel.struggling);
+                                _page = 0;
+                              }),
+                              showZero: false,
+                            ),
+                            BasaDistributionSegment(
+                              label: 'Non-Reader',
+                              count: nonReaderCount,
+                              color: colors.error,
+                              emphasisColor: nonReaderCount > 0 ? colors.error : null,
+                              selected: _filter == _EndResultFilter.ofLevel(PhilIriLevel.nonReader),
+                              onTap: () => setState(() {
+                                _filter = _EndResultFilter.ofLevel(PhilIriLevel.nonReader);
+                                _page = 0;
+                              }),
+                              showZero: false,
+                            ),
+                            BasaDistributionSegment(
+                              label: 'Not Assessed',
+                              count: notAssessed,
+                              color: colors.outline,
+                              barColor: colors.surfaceContainerHighest,
+                              selected: _filter == _EndResultFilter.notAssessed,
+                              onTap: () => setState(() {
+                                _filter = _EndResultFilter.notAssessed;
+                                _page = 0;
+                              }),
+                              showZero: false,
+                            ),
+                          ],
+                        );
+                      }(),
+                      const SizedBox(height: 16),
                       _OutcomeToolbar(
                         sections: scopedSections,
                         selectedSection: currentSection,

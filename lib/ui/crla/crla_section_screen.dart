@@ -1,17 +1,21 @@
 // lib/ui/crla/crla_section_screen.dart
-// Section CRLA list and Start a CRLA attempt (docs/handoff/screens/crla.md):
-// - School-year-scoped Grade 1-3 Section Directory on open (defaults to the
-//   latest school year so sections never look duplicated), plus SectionPicker.
-// - Bento KPI summary with reading-profile SegmentedBar distribution.
-// - Round (BOSY/MOSY/EOSY), test variant (MT/Filipino/English), coverage status,
-//   and learner search filters.
-// - Paginated learner roster with aligned Mother Tongue / Filipino / English
-//   columns, clickable attempt pills, and structured Bento "Start attempt" modal.
+// Section CRLA Scoreboard and Start a CRLA attempt (docs/handoff/screens/crla.md):
+// - Auto-selects the first Grade 1-3 section of the latest school year on open
+//   (zero dead-end landing screen), with a 1-click Grade 1-3 section switcher
+//   strip + Section dropdown (Icons.class_outlined) and school-year switcher.
+// - Compact Literacy Snapshot Ribbon (assessed progress + SegmentedBar +
+//   clickable reading-profile filter legend) instead of giant repetitive KPI boxes.
+// - Tight, zero-whitespace 3-language learner scoreboard (Mother Tongue /
+//   Filipino / English) with compact single-line horizontal attempt pills,
+//   non-wrapping "+ Assess" action column, static desktop viewport, pagination
+//   (15/25/50), Excel export via TableExportViewModel.xlsx, and _StartDialog.
 import 'package:flutter/material.dart';
 
 import '../../core/models/crla_assessment.dart';
 import '../../core/models/crla_result.dart';
 import '../../core/models/crla_variant.dart';
+import '../../core/models/export_table.dart';
+import '../../core/models/region.dart';
 import '../../core/models/school.dart';
 import '../../core/models/section.dart';
 import '../../core/models/student.dart';
@@ -24,24 +28,48 @@ import 'crla_entry_screen.dart';
 
 /// "Mother tongue", "Filipino", "English".
 String crlaVariantLabel(String v) => switch (v) {
-  'mt' => 'Mother tongue',
-  'fil' => 'Filipino',
-  'eng' => 'English',
-  _ => v,
-};
+      'mt' => 'Mother tongue',
+      'fil' => 'Filipino',
+      'eng' => 'English',
+      _ => v,
+    };
 
 String _variantShortLabel(String v) => switch (v) {
-  'mt' => 'MT',
-  'fil' => 'FIL',
-  'eng' => 'ENG',
-  _ => v.toUpperCase(),
-};
+      'mt' => 'MT',
+      'fil' => 'FIL',
+      'eng' => 'ENG',
+      _ => v.toUpperCase(),
+    };
 
 String _roundFullName(CrlaRound r) => switch (r) {
-  CrlaRound.bosy => 'Beginning of School Year',
-  CrlaRound.mosy => 'Middle of School Year',
-  CrlaRound.eosy => 'End of School Year',
-};
+      CrlaRound.bosy => 'Beginning of School Year',
+      CrlaRound.mosy => 'Middle of School Year',
+      CrlaRound.eosy => 'End of School Year',
+    };
+
+/// Short display label for compact single-line attempt pills.
+String _shortProfileLabel(String profile) {
+  final p = profile.trim();
+  final lower = p.toLowerCase();
+  if (lower.contains('grade level')) return 'At Grade Level';
+  if (lower.contains('transitioning')) return 'Transitioning';
+  if (lower.contains('developing')) return 'Developing';
+  if (lower.contains('high emerging')) return 'High Emerging';
+  if (lower.contains('low emerging')) return 'Low Emerging';
+  return p;
+}
+
+/// Canonical profile bucket key for snapshot bar & profile filtering.
+String? _profileBucket(String? profile) {
+  if (profile == null) return null;
+  final lower = profile.toLowerCase();
+  if (lower.contains('low emerging')) return 'low_emerging';
+  if (lower.contains('high emerging')) return 'high_emerging';
+  if (lower.contains('developing')) return 'developing';
+  if (lower.contains('transitioning')) return 'transitioning';
+  if (lower.contains('grade level')) return 'at_grade';
+  return null;
+}
 
 /// How a CRLA reading profile reads at a glance: Low Emerging = bad,
 /// High Emerging / Developing = warn, at grade level = good, else neutral.
@@ -55,14 +83,56 @@ StatusTone crlaProfileTone(String? profile) {
 
 bool _isCrlaGrade(Section s) => const {'1', '2', '3'}.contains(s.gradeLevel.trim());
 
+int _gradeNum(String g) => int.tryParse(g.trim()) ?? 999;
+
 enum _CoverageFilter {
-  all('All learners'),
+  all('All'),
   needsAssessment('Needs assessment'),
   assessed('Assessed'),
-  emerging('Emerging readers');
+  emerging('Emerging');
 
   final String label;
   const _CoverageFilter(this.label);
+}
+
+class _CrlaBootstrapData {
+  final List<Section> sections;
+  final Map<int, School> schoolById;
+  final Map<int, int> learnerCounts;
+
+  const _CrlaBootstrapData({
+    required this.sections,
+    required this.schoolById,
+    required this.learnerCounts,
+  });
+}
+
+class _SectionCrlaData {
+  final List<CrlaAssessment> assessments;
+  final List<CrlaResult> results;
+  final List<Student> learners;
+
+  const _SectionCrlaData({
+    required this.assessments,
+    required this.results,
+    required this.learners,
+  });
+}
+
+class _LearnerCrlaEntry {
+  final int studentId;
+  final Student? student;
+  final String label;
+  final List<CrlaAssessment> attempts;
+  final String? worstBucket;
+
+  const _LearnerCrlaEntry({
+    required this.studentId,
+    required this.student,
+    required this.label,
+    required this.attempts,
+    required this.worstBucket,
+  });
 }
 
 class CrlaSectionScreen extends StatefulWidget {
@@ -73,62 +143,58 @@ class CrlaSectionScreen extends StatefulWidget {
 }
 
 class _CrlaSectionScreenState extends State<CrlaSectionScreen> {
-  static const int _pageSize = 12;
-  static const String _allYearsSentinel = '__all_years__';
-
-  Section? _section;
   int _reload = 0;
+  String? _selectedYear;
+  int? _selectedSectionId;
 
-  // Directory filters (when _section == null)
-  String _dirSearch = '';
-  String? _dirYearFilter; // null = auto-pick latest year; _allYearsSentinel = show all years
-  String? _dirGradeFilter;
-  final TextEditingController _dirSearchController = TextEditingController();
-
-  // Section filters + pagination (when _section != null)
+  // Section filters + pagination
   String _search = '';
   CrlaRound? _roundFilter;
-  String? _variantFilter;
   _CoverageFilter _coverageFilter = _CoverageFilter.all;
+  String? _profileFilter; // null or bucket key ('at_grade', 'transitioning', 'developing', 'high_emerging', 'low_emerging')
   int _page = 0;
+  int _rowsPerPage = 15;
+  bool _exporting = false;
+
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _tableScroll = ScrollController();
 
   @override
   void dispose() {
-    _dirSearchController.dispose();
     _searchController.dispose();
+    _tableScroll.dispose();
     super.dispose();
   }
 
-  void _pickSection(Section? s) {
+  void _selectSection(Section s) {
     setState(() {
-      _section = s;
+      _selectedYear = s.schoolYear;
+      _selectedSectionId = s.id;
       _searchController.clear();
       _search = '';
       _roundFilter = null;
-      _variantFilter = null;
       _coverageFilter = _CoverageFilter.all;
+      _profileFilter = null;
+      _page = 0;
+    });
+    if (_tableScroll.hasClients) _tableScroll.jumpTo(0);
+  }
+
+  void _selectYear(String year) {
+    setState(() {
+      _selectedYear = year;
+      _selectedSectionId = null;
       _page = 0;
     });
   }
 
-  void _clearDirSearch() {
-    _dirSearchController.clear();
-    _dirSearch = '';
-  }
-
-  void _clearSearch() {
-    _searchController.clear();
-    _search = '';
-    _page = 0;
-  }
-
-  void _resetSectionFilters() {
+  void _resetFilters() {
     setState(() {
-      _clearSearch();
+      _searchController.clear();
+      _search = '';
       _roundFilter = null;
-      _variantFilter = null;
       _coverageFilter = _CoverageFilter.all;
+      _profileFilter = null;
       _page = 0;
     });
   }
@@ -139,12 +205,12 @@ class _CrlaSectionScreenState extends State<CrlaSectionScreen> {
   }
 
   Future<void> _start(
+    Section section,
     List<Student> learners, {
     Student? initialStudent,
     String? initialVariant,
     CrlaRound? initialRound,
   }) async {
-    final section = _section!;
     final languages = await _storyLanguages(section);
     if (!mounted) return;
     final r = await showDialog<_Start>(
@@ -154,7 +220,7 @@ class _CrlaSectionScreenState extends State<CrlaSectionScreen> {
         learners: learners,
         mtLanguages: languages,
         initialStudent: initialStudent,
-        initialVariant: initialVariant ?? _variantFilter ?? 'mt',
+        initialVariant: initialVariant ?? 'mt',
         initialRound: initialRound ?? _roundFilter ?? CrlaRound.values.first,
       ),
     );
@@ -194,9 +260,83 @@ class _CrlaSectionScreenState extends State<CrlaSectionScreen> {
     }
   }
 
+  Future<void> _exportExcel({
+    required Section section,
+    required School? school,
+    required List<_LearnerCrlaEntry> entries,
+    required String? Function(CrlaAssessment) profileOf,
+  }) async {
+    if (_exporting) return;
+    final tableExport = vmsOf(context).tableExport;
+
+    String formatVariant(List<CrlaAssessment> attempts, String variant) {
+      final list = attempts.where((a) => a.subjectVariant == variant).toList();
+      if (list.isEmpty) return '—';
+      return list.map((a) => '${a.round.label}: ${profileOf(a) ?? 'In progress'}').join(' | ');
+    }
+
+    final filters = <String>[
+      'Section: ${sectionLabel(section)}',
+      if (_roundFilter != null) 'Round: ${_roundFilter!.label}',
+      if (_coverageFilter != _CoverageFilter.all) 'Coverage: ${_coverageFilter.label}',
+      if (_profileFilter != null) 'Profile: $_profileFilter',
+      if (_search.trim().isNotEmpty) 'Search: ${_search.trim()}',
+    ];
+
+    final table = ExportTable(
+      'CRLA · Grade ${section.gradeLevel} ${section.sectionName}',
+      school: school?.schoolName,
+      schoolYear: section.schoolYear,
+      filters: filters,
+      columns: const [
+        ExportColumn('Learner'),
+        ExportColumn('LRN'),
+        ExportColumn('Mother Tongue'),
+        ExportColumn('Filipino'),
+        ExportColumn('English'),
+      ],
+      rows: [
+        for (final e in entries)
+          [
+            e.student == null
+                ? e.label
+                : [e.student!.lastName, e.student!.firstName].where((p) => p.isNotEmpty).join(', '),
+            e.student?.lrn ?? '',
+            formatVariant(e.attempts, 'mt'),
+            formatVariant(e.attempts, 'fil'),
+            formatVariant(e.attempts, 'eng'),
+          ],
+      ],
+    );
+
+    setState(() => _exporting = true);
+    final path = await runAction(
+      context,
+      () async {
+        final bytes = await tableExport.xlsx(table);
+        final fileName = tableExport.fileName(table, 'xlsx');
+        return saveBytesExport(fileName, bytes);
+      },
+      where: 'CrlaSection.exportExcel',
+    );
+    if (!mounted) return;
+    setState(() => _exporting = false);
+    if (path != null) await showSaved(context, path);
+  }
+
+  String _buildEyebrow(School? school, Section section) {
+    if (school == null) return 'CRLA · GRADE ${section.gradeLevel} · SY ${section.schoolYear}';
+    final region = school.regionId == null ? null : Region.byId(school.regionId!);
+    final parts = <String>[
+      if (region != null) region.code,
+      if (school.division != null && school.division!.trim().isNotEmpty) school.division!.trim(),
+      school.schoolName,
+    ];
+    return parts.join(' › ').toUpperCase();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final section = _section;
     return Scaffold(
       appBar: AppBar(
         title: const Text('CRLA by section'),
@@ -208,1257 +348,1031 @@ class _CrlaSectionScreenState extends State<CrlaSectionScreen> {
           ),
         ],
       ),
-      body: PageBody(
-        maxWidth: 1180,
-        children: [
-          if (section == null) _buildDirectoryStage() else _buildSectionStage(section),
-        ],
-      ),
-    );
-  }
+      body: LayoutBuilder(
+        builder: (context, viewport) {
+          final lockViewport = viewport.maxWidth >= 860 && viewport.maxHeight >= 520;
+          final bootstrap = LoadView<_CrlaBootstrapData>(
+            where: 'CrlaSection',
+            reloadKey: _reload,
+            loadingLabel: 'Loading Grade 1–3 sections…',
+            load: (vms) async {
+              final allSections = await vms.section.localSections();
+              final crlaSections = allSections.where(_isCrlaGrade).toList()
+                ..sort((a, b) {
+                  final y = b.schoolYear.compareTo(a.schoolYear);
+                  if (y != 0) return y;
+                  final g = _gradeNum(a.gradeLevel).compareTo(_gradeNum(b.gradeLevel));
+                  if (g != 0) return g;
+                  return a.sectionName.toLowerCase().compareTo(b.sectionName.toLowerCase());
+                });
 
-  Widget _buildDirectoryStage() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _CrlaBanner(
-          eyebrow: 'CRLA · GRADES 1–3',
-          title: 'CRLA Assessments by Section',
-          subtitle: 'Pick a Grade 1–3 section below or from the quick selector to view and record CRLA attempts.',
-          trailing: SizedBox(
-            width: 290,
-            child: SectionPicker(
-              value: _section,
-              reloadKey: _reload,
-              onChanged: _pickSection,
-              where: _isCrlaGrade,
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        LoadView<_CrlaDirectoryData>(
-          where: 'CrlaSection',
-          reloadKey: _reload,
-          loadingLabel: 'Loading Grade 1–3 sections…',
-          load: (vms) async {
-            final allSections = await vms.section.localSections();
-            final crlaSections = allSections.where(_isCrlaGrade).toList()
-              ..sort((a, b) {
-                final y = b.schoolYear.compareTo(a.schoolYear);
-                if (y != 0) return y;
-                final g = _gradeNum(a.gradeLevel).compareTo(_gradeNum(b.gradeLevel));
-                if (g != 0) return g;
-                return a.sectionName.toLowerCase().compareTo(b.sectionName.toLowerCase());
-              });
-
-            List<School> schools = const [];
-            try {
-              schools = await vms.school.localSchools();
-            } catch (_) {}
-
-            final rosters = <int, List<Student>>{};
-            for (final s in crlaSections) {
-              final id = s.id;
-              if (id == null) continue;
+              final schoolById = <int, School>{};
               try {
-                rosters[id] = await vms.student.localStudents(id);
-              } catch (_) {
-                rosters[id] = const [];
-              }
-            }
+                for (final sc in await vms.school.localSchools()) {
+                  if (sc.id != null) schoolById[sc.id!] = sc;
+                }
+              } catch (_) {}
 
-            return _CrlaDirectoryData(
-              sections: crlaSections,
-              schools: schools,
-              rosters: rosters,
-            );
-          },
-          builder: (context, data, _) {
-            if (data.sections.isEmpty) {
-              return const Card(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 24, vertical: 32),
-                  child: EmptyNote(
-                    'No Grade 1–3 sections on this device yet. Download the latest data first.',
-                    icon: Icons.class_outlined,
-                  ),
-                ),
-              );
-            }
-
-            final schoolById = {
-              for (final s in data.schools)
-                if (s.id != null) s.id!: s.schoolName,
-            };
-            final years = data.sections.map((s) => s.schoolYear).toSet().toList()..sort((a, b) => b.compareTo(a));
-
-            // Default to the latest school year when multiple years exist so sections
-            // from older years don't look like duplicates in the directory.
-            final String? activeYear;
-            if (_dirYearFilter == _allYearsSentinel) {
-              activeYear = null;
-            } else if (_dirYearFilter != null && years.contains(_dirYearFilter)) {
-              activeYear = _dirYearFilter;
-            } else {
-              activeYear = years.isNotEmpty ? years.first : null;
-            }
-
-            final yearScopedSections = [
-              for (final s in data.sections)
-                if (activeYear == null || s.schoolYear == activeYear) s,
-            ];
-
-            final multiSchool = yearScopedSections.map((s) => s.schoolId).toSet().length > 1;
-            final grades = yearScopedSections.map((s) => s.gradeLevel.trim()).toSet().toList()
-              ..sort((a, b) => _gradeNum(a).compareTo(_gradeNum(b)));
-            final activeGrade = grades.contains(_dirGradeFilter) ? _dirGradeFilter : null;
-
-            var totalLearners = 0;
-            var totalFemale = 0;
-            var totalMale = 0;
-            for (final s in yearScopedSections) {
-              final list = s.id == null ? const <Student>[] : (data.rosters[s.id!] ?? const <Student>[]);
-              totalLearners += list.length;
-              for (final st in list) {
-                final sx = (st.sex ?? '').trim().toUpperCase();
-                if (sx == 'F' || sx == 'FEMALE') {
-                  totalFemale++;
-                } else if (sx == 'M' || sx == 'MALE') {
-                  totalMale++;
+              final counts = <int, int>{};
+              for (final s in crlaSections) {
+                final id = s.id;
+                if (id == null) continue;
+                try {
+                  counts[id] = (await vms.student.localStudents(id)).length;
+                } catch (_) {
+                  counts[id] = 0;
                 }
               }
-            }
 
-            final filtered = [
-              for (final s in yearScopedSections)
-                if ((activeGrade == null || s.gradeLevel.trim() == activeGrade) &&
-                    matchesSearch(_dirSearch, [
-                      s.sectionName,
-                      'Grade ${s.gradeLevel}',
-                      s.schoolYear,
-                      s.adviserName,
-                      schoolById[s.schoolId],
-                    ]))
-                  s,
-            ];
-
-            final hasFilters = activeGrade != null ||
-                _dirSearch.trim().isNotEmpty ||
-                (years.length > 1 && activeYear != years.first);
-
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                BentoGrid(
-                  desktopColumns: 3,
-                  tabletColumns: 3,
-                  phoneColumns: 1,
+              return _CrlaBootstrapData(
+                sections: crlaSections,
+                schoolById: schoolById,
+                learnerCounts: counts,
+              );
+            },
+            builder: (context, boot, _) {
+              if (boot.sections.isEmpty) {
+                return const PageBody(
+                  maxWidth: 1180,
                   children: [
-                    BentoKpiTile(
-                      eyebrow: 'Grade 1–3 sections',
-                      value: '${yearScopedSections.length}',
-                      subtitle: activeYear != null
-                          ? 'In school year $activeYear'
-                          : 'Across ${years.length} ${_plural(years.length, 'school year')}',
+                    EmptyNote(
+                      'No Grade 1–3 sections on this device yet. Download the latest data first.',
                       icon: Icons.class_outlined,
                     ),
-                    BentoKpiTile(
-                      eyebrow: 'Enrolled learners',
-                      value: '$totalLearners',
-                      subtitle: totalLearners == 0 ? 'No local learners synced yet' : '$totalFemale F · $totalMale M',
-                      icon: Icons.groups_2_outlined,
-                    ),
-                    BentoKpiTile(
-                      eyebrow: 'School year',
-                      value: activeYear ?? 'All (${years.length})',
-                      subtitle: grades.map((g) => 'Grade $g').join(' · '),
-                      icon: Icons.calendar_month_outlined,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                _DirectoryToolbarCard(
-                  searchController: _dirSearchController,
-                  searchText: _dirSearch,
-                  onSearchChanged: (v) => setState(() => _dirSearch = v),
-                  onClearSearch: () => setState(_clearDirSearch),
-                  years: years,
-                  activeYear: activeYear,
-                  showAllYearsSelected: _dirYearFilter == _allYearsSentinel,
-                  onYearSelected: (y) => setState(() => _dirYearFilter = y),
-                  grades: grades,
-                  activeGrade: activeGrade,
-                  onGradeSelected: (g) => setState(() => _dirGradeFilter = g),
-                  hasActiveFilters: hasFilters,
-                  onResetFilters: () => setState(() {
-                    _dirYearFilter = null;
-                    _dirGradeFilter = null;
-                    _clearDirSearch();
-                  }),
-                ),
-                const SizedBox(height: 12),
-                if (filtered.isEmpty)
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const EmptyNote('No Grade 1–3 sections match your filter.', icon: Icons.search_off_rounded),
-                          if (hasFilters) ...[
-                            const SizedBox(height: 12),
-                            OutlinedButton.icon(
-                              onPressed: () => setState(() {
-                                _dirYearFilter = null;
-                                _dirGradeFilter = null;
-                                _clearDirSearch();
-                              }),
-                              icon: const Icon(Icons.filter_alt_off_outlined, size: 18),
-                              label: const Text('Reset filters'),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  )
-                else
-                  _CrlaSectionDirectoryCard(
-                    sections: filtered,
-                    totalCount: yearScopedSections.length,
-                    activeYear: activeYear,
-                    rosters: data.rosters,
-                    schoolNames: multiSchool ? schoolById : null,
-                    onOpen: _pickSection,
-                  ),
-              ],
-            );
-          },
-        ),
-      ],
-    );
-  }
-
-  Widget _buildSectionStage(Section section) {
-    final adviser = section.adviserName?.trim();
-    final hasAdviser = adviser != null && adviser.isNotEmpty;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _CrlaBanner(
-          eyebrow: 'GRADE ${section.gradeLevel} · SY ${section.schoolYear}',
-          title: section.sectionName,
-          subtitle: hasAdviser ? 'Adviser: $adviser' : 'No adviser assigned',
-          trailing: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              OutlinedButton.icon(
-                onPressed: () => _pickSection(null),
-                icon: const Icon(Icons.grid_view_rounded, size: 18),
-                label: const Text('All sections'),
-              ),
-              SizedBox(
-                width: 290,
-                child: SectionPicker(
-                  value: _section,
-                  reloadKey: _reload,
-                  onChanged: _pickSection,
-                  where: _isCrlaGrade,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        LoadView<_SectionCrlaData>(
-          where: 'CrlaSection',
-          reloadKey: '${section.id}-$_reload',
-          loadingLabel: 'Loading CRLA assessments…',
-          load: (vms) async {
-            await vms.crla.loadForSection(section.id!, schoolYear: section.schoolYear);
-            final assessments = List.of(vms.crla.assessments);
-            await vms.crla.loadResultsForSection(section.id!, schoolYear: section.schoolYear);
-            final results = List.of(vms.crla.results);
-            final learners = await vms.student.localStudents(section.id!);
-            return _SectionCrlaData(assessments: assessments, results: results, learners: learners);
-          },
-          builder: (context, data, _) {
-            final theme = Theme.of(context);
-            final colors = theme.colorScheme;
-            final resultsById = {for (final r in data.results) r.assessmentId: r};
-            String? profileOf(CrlaAssessment a) => resultsById[a.id]?.readingProfile ?? a.readingProfile;
-
-            final sortedLearners = List.of(data.learners)
-              ..sort((a, b) {
-                final l = a.lastName.toLowerCase().compareTo(b.lastName.toLowerCase());
-                if (l != 0) return l;
-                return a.firstName.toLowerCase().compareTo(b.firstName.toLowerCase());
-              });
-            final learnerById = {
-              for (final st in sortedLearners)
-                if (st.id != null) st.id!: st,
-            };
-
-            final scopedAssessments = [
-              for (final a in data.assessments)
-                if ((_roundFilter == null || a.round == _roundFilter) &&
-                    (_variantFilter == null || a.subjectVariant == _variantFilter))
-                  a,
-            ];
-
-            final byStudent = <int, List<CrlaAssessment>>{};
-            for (final a in scopedAssessments) {
-              byStudent.putIfAbsent(a.studentId, () => []).add(a);
-            }
-            for (final list in byStudent.values) {
-              list.sort((a, b) {
-                final r = b.round.index.compareTo(a.round.index);
-                if (r != 0) return r;
-                return (b.attemptNo ?? 0).compareTo(a.attemptNo ?? 0);
-              });
-            }
-
-            final orderedIds = <int>[
-              for (final st in sortedLearners)
-                if (st.id != null) st.id!,
-              for (final id in byStudent.keys)
-                if (!learnerById.containsKey(id)) id,
-            ];
-
-            var femaleCount = 0;
-            var maleCount = 0;
-            for (final st in sortedLearners) {
-              final sx = (st.sex ?? '').trim().toUpperCase();
-              if (sx == 'F' || sx == 'FEMALE') {
-                femaleCount++;
-              } else if (sx == 'M' || sx == 'MALE') {
-                maleCount++;
-              }
-            }
-
-            final assessedCount = orderedIds.where((id) => (byStudent[id]?.isNotEmpty ?? false)).length;
-            final unassessedCount = (sortedLearners.length - assessedCount).clamp(0, sortedLearners.length);
-
-            var atGradeCount = 0;
-            var transitioningCount = 0;
-            var developingCount = 0;
-            var highEmergingCount = 0;
-            var lowEmergingCount = 0;
-            var profiledLearners = 0;
-
-            for (final id in orderedIds) {
-              final list = byStudent[id] ?? const <CrlaAssessment>[];
-              final profiles = [
-                for (final a in list)
-                  if (profileOf(a) != null) profileOf(a)!,
-              ];
-              if (profiles.isEmpty) continue;
-              profiledLearners++;
-              final lower = profiles.map((p) => p.toLowerCase()).toList();
-              if (lower.any((p) => p.contains('low emerging'))) {
-                lowEmergingCount++;
-              } else if (lower.any((p) => p.contains('high emerging'))) {
-                highEmergingCount++;
-              } else if (lower.any((p) => p.contains('developing'))) {
-                developingCount++;
-              } else if (lower.any((p) => p.contains('transitioning'))) {
-                transitioningCount++;
-              } else if (lower.any((p) => p.contains('grade level'))) {
-                atGradeCount++;
-              }
-            }
-
-            final visibleEntries = <_LearnerCrlaEntry>[];
-            for (final id in orderedIds) {
-              final st = learnerById[id];
-              final name = st == null ? 'Learner #$id (not on this device)' : studentLabel(st);
-              final attempts = byStudent[id] ?? const <CrlaAssessment>[];
-              final hasAny = attempts.isNotEmpty;
-              final hasEmerging = attempts.any((a) {
-                final p = (profileOf(a) ?? '').toLowerCase();
-                return p.contains('low emerging') || p.contains('high emerging');
-              });
-
-              final matchesCoverage = switch (_coverageFilter) {
-                _CoverageFilter.all => true,
-                _CoverageFilter.needsAssessment => !hasAny,
-                _CoverageFilter.assessed => hasAny,
-                _CoverageFilter.emerging => hasEmerging,
-              };
-              if (!matchesCoverage) continue;
-
-              final matchesText = matchesSearch(_search, [
-                if (st != null) ...[st.lastName, st.firstName, st.lrn],
-                name,
-              ]);
-              if (!matchesText) continue;
-
-              visibleEntries.add(_LearnerCrlaEntry(studentId: id, student: st, label: name, attempts: attempts));
-            }
-
-            final totalPages = visibleEntries.isEmpty ? 1 : (visibleEntries.length / _pageSize).ceil();
-            final safePage = _page.clamp(0, totalPages - 1);
-            final startIdx = safePage * _pageSize;
-            final endIdx = (startIdx + _pageSize).clamp(0, visibleEntries.length);
-            final pageItems = visibleEntries.isEmpty
-                ? const <_LearnerCrlaEntry>[]
-                : visibleEntries.sublist(startIdx, endIdx);
-
-            final hasActiveFilters = _search.trim().isNotEmpty ||
-                _roundFilter != null ||
-                _variantFilter != null ||
-                _coverageFilter != _CoverageFilter.all;
-            final roundLabel = _roundFilter?.label ?? 'All rounds';
-
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                BentoGrid(
-                  desktopColumns: 3,
-                  tabletColumns: 3,
-                  phoneColumns: 1,
-                  children: [
-                    BentoKpiTile(
-                      eyebrow: 'Section roster',
-                      value: '${sortedLearners.length}',
-                      subtitle: sortedLearners.isEmpty
-                          ? 'No learners synced yet'
-                          : '$femaleCount F · $maleCount M',
-                      icon: Icons.groups_2_outlined,
-                    ),
-                    BentoKpiTile(
-                      eyebrow: 'Assessed ($roundLabel)',
-                      value: '$assessedCount / ${sortedLearners.length}',
-                      subtitle: sortedLearners.isEmpty
-                          ? 'Sync section roster first'
-                          : unassessedCount == 0
-                          ? '${scopedAssessments.length} ${_plural(scopedAssessments.length, 'attempt')} · All assessed'
-                          : '$unassessedCount not yet assessed · ${scopedAssessments.length} ${_plural(scopedAssessments.length, 'attempt')}',
-                      icon: Icons.fact_check_outlined,
-                    ),
-                    BentoKpiTile(
-                      eyebrow: 'Reading profiles',
-                      value: '$profiledLearners',
-                      subtitle: profiledLearners == 0
-                          ? 'Complete an attempt to see profiles'
-                          : '$atGradeCount grade level · ${lowEmergingCount + highEmergingCount} emerging',
-                      icon: Icons.auto_graph_rounded,
-                      footer: profiledLearners == 0
-                          ? null
-                          : SegmentedBar(
-                              height: 10,
-                              slices: [
-                                BarSlice(
-                                  label: 'At Grade Level',
-                                  value: atGradeCount.toDouble(),
-                                  color: seriesColorFor(colors, 'reading at grade level'),
-                                ),
-                                BarSlice(
-                                  label: 'Transitioning',
-                                  value: transitioningCount.toDouble(),
-                                  color: seriesColorFor(colors, 'transitioning'),
-                                ),
-                                BarSlice(
-                                  label: 'Developing',
-                                  value: developingCount.toDouble(),
-                                  color: seriesColorFor(colors, 'developing'),
-                                ),
-                                BarSlice(
-                                  label: 'High Emerging',
-                                  value: highEmergingCount.toDouble(),
-                                  color: seriesColorFor(colors, 'high emerging'),
-                                ),
-                                BarSlice(
-                                  label: 'Low Emerging',
-                                  value: lowEmergingCount.toDouble(),
-                                  color: seriesColorFor(colors, 'low emerging'),
-                                ),
-                              ],
-                            ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                _CrlaToolbarCard(
-                  searchController: _searchController,
-                  searchText: _search,
-                  onSearchChanged: (v) => setState(() {
-                    _search = v;
-                    _page = 0;
-                  }),
-                  onClearSearch: () => setState(_clearSearch),
-                  roundFilter: _roundFilter,
-                  onRoundSelected: (r) => setState(() {
-                    _roundFilter = r;
-                    _page = 0;
-                  }),
-                  variantFilter: _variantFilter,
-                  onVariantSelected: (v) => setState(() {
-                    _variantFilter = v;
-                    _page = 0;
-                  }),
-                  coverageFilter: _coverageFilter,
-                  onCoverageSelected: (c) => setState(() {
-                    _coverageFilter = c;
-                    _page = 0;
-                  }),
-                  hasActiveFilters: hasActiveFilters,
-                  onResetFilters: _resetSectionFilters,
-                  onStartAttempt: sortedLearners.isEmpty ? null : () => _start(sortedLearners),
-                ),
-                if (data.assessments.isEmpty) ...[
-                  const SizedBox(height: 12),
-                  BentoCard(
-                    surface: BentoSurface.subtle,
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                    child: Row(
-                      children: [
-                        const IconBadge(Icons.record_voice_over_outlined, size: 36),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('No CRLA attempts in this section yet.', style: theme.textTheme.titleSmall),
-                              const SizedBox(height: 2),
-                              Text(
-                                'Pick a test chip on any learner below or click Start an attempt to begin.',
-                                style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 12),
-                if (visibleEntries.isEmpty)
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          EmptyNote(
-                            sortedLearners.isEmpty
-                                ? 'No learners in this section on this device yet.'
-                                : 'No learners match your current filters.',
-                            icon: sortedLearners.isEmpty ? Icons.people_outline : Icons.search_off_rounded,
-                          ),
-                          if (hasActiveFilters) ...[
-                            const SizedBox(height: 12),
-                            OutlinedButton.icon(
-                              onPressed: _resetSectionFilters,
-                              icon: const Icon(Icons.filter_alt_off_outlined, size: 18),
-                              label: const Text('Reset filters'),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  )
-                else
-                  _CrlaLearnersCard(
-                    entries: pageItems,
-                    filteredCount: visibleEntries.length,
-                    totalLearners: orderedIds.length,
-                    startIdx: startIdx,
-                    endIdx: endIdx,
-                    page: safePage,
-                    totalPages: totalPages,
-                    activeVariant: _variantFilter,
-                    profileOf: profileOf,
-                    onPageChanged: (p) => setState(() => _page = p),
-                    onOpenAttempt: (a) {
-                      if (a.id != null) _open(a.id!);
-                    },
-                    onAssessLearner: (st, variant) => _start(
-                      sortedLearners,
-                      initialStudent: st,
-                      initialVariant: variant,
-                    ),
-                  ),
-              ],
-            );
-          },
-        ),
-      ],
-    );
-  }
-}
-
-class _CrlaDirectoryData {
-  final List<Section> sections;
-  final List<School> schools;
-  final Map<int, List<Student>> rosters;
-
-  const _CrlaDirectoryData({
-    required this.sections,
-    required this.schools,
-    required this.rosters,
-  });
-}
-
-class _SectionCrlaData {
-  final List<CrlaAssessment> assessments;
-  final List<CrlaResult> results;
-  final List<Student> learners;
-
-  const _SectionCrlaData({
-    required this.assessments,
-    required this.results,
-    required this.learners,
-  });
-}
-
-class _LearnerCrlaEntry {
-  final int studentId;
-  final Student? student;
-  final String label;
-  final List<CrlaAssessment> attempts;
-
-  const _LearnerCrlaEntry({
-    required this.studentId,
-    required this.student,
-    required this.label,
-    required this.attempts,
-  });
-}
-
-class _CrlaBanner extends StatelessWidget {
-  final String eyebrow;
-  final String title;
-  final String subtitle;
-  final Widget? trailing;
-
-  const _CrlaBanner({
-    required this.eyebrow,
-    required this.title,
-    required this.subtitle,
-    this.trailing,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-
-    return BentoCard(
-      surface: BentoSurface.subtle,
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-      child: LayoutBuilder(
-        builder: (context, c) {
-          final stackTrailing = trailing != null && c.maxWidth < 760;
-          final headerRow = Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              const IconBadge(Icons.record_voice_over_outlined, size: 42),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      eyebrow.toUpperCase(),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: colors.primary,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.7,
-                      ),
-                    ),
-                    Text(
-                      title,
-                      style: theme.textTheme.titleLarge,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-                    ),
-                  ],
-                ),
-              ),
-              if (trailing != null && !stackTrailing) ...[
-                const SizedBox(width: 12),
-                trailing!,
-              ],
-            ],
-          );
-
-          if (!stackTrailing) return headerRow;
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [headerRow, const SizedBox(height: 12), trailing!],
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _DirectoryToolbarCard extends StatelessWidget {
-  final TextEditingController searchController;
-  final String searchText;
-  final ValueChanged<String> onSearchChanged;
-  final VoidCallback onClearSearch;
-  final List<String> years;
-  final String? activeYear;
-  final bool showAllYearsSelected;
-  final ValueChanged<String?> onYearSelected;
-  final List<String> grades;
-  final String? activeGrade;
-  final ValueChanged<String?> onGradeSelected;
-  final bool hasActiveFilters;
-  final VoidCallback onResetFilters;
-
-  const _DirectoryToolbarCard({
-    required this.searchController,
-    required this.searchText,
-    required this.onSearchChanged,
-    required this.onClearSearch,
-    required this.years,
-    required this.activeYear,
-    required this.showAllYearsSelected,
-    required this.onYearSelected,
-    required this.grades,
-    required this.activeGrade,
-    required this.onGradeSelected,
-    required this.hasActiveFilters,
-    required this.onResetFilters,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final showYearChips = years.length > 1;
-    final showGradeChips = grades.length > 1;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(BasaRadius.large),
-        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.75)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          LayoutBuilder(
-            builder: (context, c) {
-              final narrow = c.maxWidth < 640;
-              final field = TextField(
-                controller: searchController,
-                decoration: InputDecoration(
-                  prefixIcon: const Icon(Icons.search_rounded, size: 18),
-                  labelText: 'Search section or adviser',
-                  suffixIcon: searchText.isEmpty
-                      ? null
-                      : IconButton(
-                          tooltip: 'Clear search',
-                          icon: const Icon(Icons.close_rounded, size: 18),
-                          onPressed: onClearSearch,
-                        ),
-                ),
-                onChanged: onSearchChanged,
-              );
-
-              final yearChips = _yearChips();
-
-              if (narrow) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    field,
-                    if (showYearChips) ...[const SizedBox(height: 10), yearChips],
                   ],
                 );
               }
 
-              return Row(
-                children: [
-                  SizedBox(width: 320, child: field),
-                  if (showYearChips) ...[
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Align(alignment: Alignment.centerRight, child: yearChips),
-                    ),
-                  ] else
-                    const Spacer(),
-                  if (hasActiveFilters) ...[
-                    const SizedBox(width: 8),
-                    TextButton.icon(
-                      onPressed: onResetFilters,
-                      icon: const Icon(Icons.filter_alt_off_outlined, size: 18),
-                      label: const Text('Reset'),
-                    ),
-                  ],
-                ],
+              final years = boot.sections.map((s) => s.schoolYear).toSet().toList()..sort((a, b) => b.compareTo(a));
+              final activeYear = (_selectedYear != null && years.contains(_selectedYear)) ? _selectedYear! : years.first;
+              final yearSections = boot.sections.where((s) => s.schoolYear == activeYear).toList();
+
+              final activeSection = (_selectedSectionId != null
+                      ? boot.sections.where((s) => s.id == _selectedSectionId).firstOrNull
+                      : null) ??
+                  yearSections.firstOrNull ??
+                  boot.sections.first;
+
+              final activeSchool = boot.schoolById[activeSection.schoolId];
+
+              return LoadView<_SectionCrlaData>(
+                where: 'CrlaSection',
+                reloadKey: '${activeSection.id}-$_reload',
+                loadingLabel: 'Loading CRLA assessments…',
+                load: (vms) async {
+                  await vms.crla.loadForSection(activeSection.id!, schoolYear: activeSection.schoolYear);
+                  final assessments = List.of(vms.crla.assessments);
+                  await vms.crla.loadResultsForSection(activeSection.id!, schoolYear: activeSection.schoolYear);
+                  final results = List.of(vms.crla.results);
+                  final learners = await vms.student.localStudents(activeSection.id!);
+                  return _SectionCrlaData(assessments: assessments, results: results, learners: learners);
+                },
+                builder: (context, data, _) {
+                  final resultsById = {for (final r in data.results) r.assessmentId: r};
+                  String? profileOf(CrlaAssessment a) => resultsById[a.id]?.readingProfile ?? a.readingProfile;
+
+                  final sortedLearners = List.of(data.learners)
+                    ..sort((a, b) {
+                      final l = a.lastName.toLowerCase().compareTo(b.lastName.toLowerCase());
+                      if (l != 0) return l;
+                      return a.firstName.toLowerCase().compareTo(b.firstName.toLowerCase());
+                    });
+                  final learnerById = {
+                    for (final st in sortedLearners)
+                      if (st.id != null) st.id!: st,
+                  };
+
+                  // Detect dominant Mother Tongue language once for the column header
+                  final mtLangCounts = <String, int>{};
+                  for (final a in data.assessments) {
+                    if (a.subjectVariant == 'mt' && a.language.trim().isNotEmpty) {
+                      mtLangCounts[a.language.trim()] = (mtLangCounts[a.language.trim()] ?? 0) + 1;
+                    }
+                  }
+                  String? dominantMtLanguage;
+                  if (mtLangCounts.isNotEmpty) {
+                    dominantMtLanguage = (mtLangCounts.entries.toList()..sort((a, b) => b.value.compareTo(a.value)))
+                        .first
+                        .key;
+                  }
+
+                  final scopedAssessments = [
+                    for (final a in data.assessments)
+                      if (_roundFilter == null || a.round == _roundFilter) a,
+                  ];
+
+                  final byStudent = <int, List<CrlaAssessment>>{};
+                  for (final a in scopedAssessments) {
+                    byStudent.putIfAbsent(a.studentId, () => []).add(a);
+                  }
+                  for (final list in byStudent.values) {
+                    list.sort((a, b) {
+                      final r = b.round.index.compareTo(a.round.index);
+                      if (r != 0) return r;
+                      return (b.attemptNo ?? 0).compareTo(a.attemptNo ?? 0);
+                    });
+                  }
+
+                  final orderedIds = <int>[
+                    for (final st in sortedLearners)
+                      if (st.id != null) st.id!,
+                    for (final id in byStudent.keys)
+                      if (!learnerById.containsKey(id)) id,
+                  ];
+
+                  // Profile counts across the section for the active round
+                  final assessedCount = orderedIds.where((id) => (byStudent[id]?.isNotEmpty ?? false)).length;
+                  var atGradeCount = 0;
+                  var transitioningCount = 0;
+                  var developingCount = 0;
+                  var highEmergingCount = 0;
+                  var lowEmergingCount = 0;
+
+                  final bucketByStudent = <int, String?>{};
+                  for (final id in orderedIds) {
+                    final list = byStudent[id] ?? const <CrlaAssessment>[];
+                    final buckets = [
+                      for (final a in list)
+                        if (_profileBucket(profileOf(a)) != null) _profileBucket(profileOf(a))!,
+                    ];
+                    String? worst;
+                    if (buckets.contains('low_emerging')) {
+                      worst = 'low_emerging';
+                      lowEmergingCount++;
+                    } else if (buckets.contains('high_emerging')) {
+                      worst = 'high_emerging';
+                      highEmergingCount++;
+                    } else if (buckets.contains('developing')) {
+                      worst = 'developing';
+                      developingCount++;
+                    } else if (buckets.contains('transitioning')) {
+                      worst = 'transitioning';
+                      transitioningCount++;
+                    } else if (buckets.contains('at_grade')) {
+                      worst = 'at_grade';
+                      atGradeCount++;
+                    }
+                    bucketByStudent[id] = worst;
+                  }
+
+                  final visibleEntries = <_LearnerCrlaEntry>[];
+                  for (final id in orderedIds) {
+                    final st = learnerById[id];
+                    final name = st == null ? 'Learner #$id (not on this device)' : studentLabel(st);
+                    final attempts = byStudent[id] ?? const <CrlaAssessment>[];
+                    final hasAny = attempts.isNotEmpty;
+                    final worst = bucketByStudent[id];
+                    final hasEmerging = worst == 'low_emerging' || worst == 'high_emerging';
+
+                    final matchesCoverage = switch (_coverageFilter) {
+                      _CoverageFilter.all => true,
+                      _CoverageFilter.needsAssessment => !hasAny,
+                      _CoverageFilter.assessed => hasAny,
+                      _CoverageFilter.emerging => hasEmerging,
+                    };
+                    if (!matchesCoverage) continue;
+
+                    if (_profileFilter != null && worst != _profileFilter) continue;
+
+                    final matchesText = matchesSearch(_search, [
+                      if (st != null) ...[st.lastName, st.firstName, st.lrn],
+                      name,
+                    ]);
+                    if (!matchesText) continue;
+
+                    visibleEntries.add(_LearnerCrlaEntry(
+                      studentId: id,
+                      student: st,
+                      label: name,
+                      attempts: attempts,
+                      worstBucket: worst,
+                    ));
+                  }
+
+                  final totalPages = visibleEntries.isEmpty ? 1 : ((visibleEntries.length - 1) ~/ _rowsPerPage) + 1;
+                  final safePage = _page.clamp(0, totalPages - 1);
+                  final startIdx = safePage * _rowsPerPage;
+                  final endIdx = (startIdx + _rowsPerPage).clamp(0, visibleEntries.length);
+                  final pageItems = visibleEntries.isEmpty
+                      ? const <_LearnerCrlaEntry>[]
+                      : visibleEntries.sublist(startIdx, endIdx);
+
+                  final hasActiveFilters = _search.trim().isNotEmpty ||
+                      _roundFilter != null ||
+                      _coverageFilter != _CoverageFilter.all ||
+                      _profileFilter != null;
+
+                  final header = _CrlaHeader(
+                    eyebrow: _buildEyebrow(activeSchool, activeSection),
+                    activeSection: activeSection,
+                    allSections: boot.sections,
+                    yearSections: yearSections,
+                    years: years,
+                    activeYear: activeYear,
+                    learnerCounts: boot.learnerCounts,
+                    onSelectSection: _selectSection,
+                    onSelectYear: _selectYear,
+                    exporting: _exporting,
+                    onExport: visibleEntries.isEmpty
+                        ? null
+                        : () => _exportExcel(
+                              section: activeSection,
+                              school: activeSchool,
+                              entries: visibleEntries,
+                              profileOf: profileOf,
+                            ),
+                    onStartAttempt: sortedLearners.isEmpty ? null : () => _start(activeSection, sortedLearners),
+                  );
+
+                  final snapshot = _LiteracySnapshotRibbon(
+                    totalLearners: sortedLearners.length,
+                    assessedCount: assessedCount,
+                    attemptCount: scopedAssessments.length,
+                    roundLabel: _roundFilter?.label ?? 'All rounds',
+                    atGrade: atGradeCount,
+                    transitioning: transitioningCount,
+                    developing: developingCount,
+                    highEmerging: highEmergingCount,
+                    lowEmerging: lowEmergingCount,
+                    selectedBucket: _profileFilter,
+                    onToggleBucket: (b) => setState(() {
+                      _profileFilter = _profileFilter == b ? null : b;
+                      _page = 0;
+                    }),
+                  );
+
+                  final filterBar = _CrlaFilterBar(
+                    searchController: _searchController,
+                    searchText: _search,
+                    onSearchChanged: (v) => setState(() {
+                      _search = v;
+                      _page = 0;
+                    }),
+                    onClearSearch: () => setState(() {
+                      _searchController.clear();
+                      _search = '';
+                      _page = 0;
+                    }),
+                    roundFilter: _roundFilter,
+                    onRoundChanged: (r) => setState(() {
+                      _roundFilter = r;
+                      _page = 0;
+                    }),
+                    coverageFilter: _coverageFilter,
+                    onCoverageChanged: (c) => setState(() {
+                      _coverageFilter = c;
+                      _page = 0;
+                    }),
+                    hasActiveFilters: hasActiveFilters,
+                    onReset: _resetFilters,
+                  );
+
+                  final noAttemptsNotice = data.assessments.isEmpty
+                      ? _NoAttemptsNoticeBar(
+                          onStart: sortedLearners.isEmpty ? null : () => _start(activeSection, sortedLearners),
+                        )
+                      : null;
+
+                  if (lockViewport) {
+                    return Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 1320),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(22, 14, 22, 16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              header,
+                              const SizedBox(height: 12),
+                              snapshot,
+                              const SizedBox(height: 12),
+                              filterBar,
+                              if (noAttemptsNotice != null) ...[
+                                const SizedBox(height: 12),
+                                noAttemptsNotice,
+                              ],
+                              const SizedBox(height: 12),
+                              Expanded(
+                                child: visibleEntries.isEmpty
+                                    ? Center(
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            EmptyNote(
+                                              sortedLearners.isEmpty
+                                                  ? 'No learners in this section on this device yet.'
+                                                  : 'No learners match your current filters.',
+                                              icon: sortedLearners.isEmpty
+                                                  ? Icons.people_outline
+                                                  : Icons.filter_list_off_rounded,
+                                            ),
+                                            if (hasActiveFilters) ...[
+                                              const SizedBox(height: 10),
+                                              OutlinedButton.icon(
+                                                onPressed: _resetFilters,
+                                                icon: const Icon(Icons.filter_alt_off_outlined, size: 16),
+                                                label: const Text('Reset filters'),
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                      )
+                                    : _CrlaDesktopTableCard(
+                                        entries: pageItems,
+                                        totalFiltered: visibleEntries.length,
+                                        startIdx: startIdx,
+                                        endIdx: endIdx,
+                                        currentPage: safePage,
+                                        totalPages: totalPages,
+                                        rowsPerPage: _rowsPerPage,
+                                        roundFilter: _roundFilter,
+                                        mtHeaderLanguage: dominantMtLanguage,
+                                        profileOf: profileOf,
+                                        scrollController: _tableScroll,
+                                        onOpenAttempt: (a) => _open(a.id!),
+                                        onAssessLearner: (st, variant, {round}) => _start(
+                                          activeSection,
+                                          sortedLearners,
+                                          initialStudent: st,
+                                          initialVariant: variant,
+                                          initialRound: round,
+                                        ),
+                                        onRowsPerPageChanged: (n) => setState(() {
+                                          _rowsPerPage = n;
+                                          _page = 0;
+                                        }),
+                                        onPageChanged: (p) {
+                                          setState(() => _page = p);
+                                          if (_tableScroll.hasClients) _tableScroll.jumpTo(0);
+                                        },
+                                      ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  }
+
+                  // Phone / narrow viewport: clean vertical scroll
+                  return PageBody(
+                    maxWidth: 900,
+                    children: [
+                      header,
+                      snapshot,
+                      filterBar,
+                      ?noAttemptsNotice,
+                      if (visibleEntries.isEmpty)
+                        EmptyNote(
+                          sortedLearners.isEmpty
+                              ? 'No learners in this section on this device yet.'
+                              : 'No learners match your current filters.',
+                          icon: sortedLearners.isEmpty ? Icons.people_outline : Icons.filter_list_off_rounded,
+                        )
+                      else ...[
+                        for (final entry in pageItems)
+                          _MobileCrlaLearnerCard(
+                            entry: entry,
+                            profileOf: profileOf,
+                            onOpenAttempt: (a) => _open(a.id!),
+                            onAssessLearner: (st, variant) => _start(
+                              activeSection,
+                              sortedLearners,
+                              initialStudent: st,
+                              initialVariant: variant,
+                            ),
+                          ),
+                        _CrlaPaginationFooter(
+                          totalFiltered: visibleEntries.length,
+                          startIdx: startIdx,
+                          endIdx: endIdx,
+                          currentPage: safePage,
+                          totalPages: totalPages,
+                          rowsPerPage: _rowsPerPage,
+                          onRowsPerPageChanged: (n) => setState(() {
+                            _rowsPerPage = n;
+                            _page = 0;
+                          }),
+                          onPageChanged: (p) => setState(() => _page = p),
+                          standalone: true,
+                        ),
+                      ],
+                    ],
+                  );
+                },
               );
             },
-          ),
-          if (showGradeChips) ...[
-            const SizedBox(height: 10),
-            Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.45)),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                ChoiceChip(
-                  label: const Text('All grades'),
-                  selected: activeGrade == null,
-                  visualDensity: VisualDensity.compact,
-                  onSelected: (_) => onGradeSelected(null),
-                ),
-                for (final g in grades)
-                  ChoiceChip(
-                    label: Text('Grade $g'),
-                    selected: activeGrade == g,
-                    visualDensity: VisualDensity.compact,
-                    onSelected: (_) => onGradeSelected(activeGrade == g ? null : g),
-                  ),
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _yearChips() => Wrap(
-    spacing: 6,
-    runSpacing: 6,
-    children: [
-      for (final y in years)
-        ChoiceChip(
-          label: Text('SY $y'),
-          selected: !showAllYearsSelected && activeYear == y,
-          visualDensity: VisualDensity.compact,
-          onSelected: (_) => onYearSelected(y),
-        ),
-      ChoiceChip(
-        label: const Text('All years'),
-        selected: showAllYearsSelected,
-        visualDensity: VisualDensity.compact,
-        onSelected: (_) => onYearSelected(_CrlaSectionScreenState._allYearsSentinel),
-      ),
-    ],
-  );
-}
-
-class _CrlaSectionDirectoryCard extends StatelessWidget {
-  final List<Section> sections;
-  final int totalCount;
-  final String? activeYear;
-  final Map<int, List<Student>> rosters;
-  final Map<int, String>? schoolNames;
-  final ValueChanged<Section> onOpen;
-
-  const _CrlaSectionDirectoryCard({
-    required this.sections,
-    required this.totalCount,
-    required this.activeYear,
-    required this.rosters,
-    required this.schoolNames,
-    required this.onOpen,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final headerStyle = theme.textTheme.labelSmall?.copyWith(
-      color: colors.onSurfaceVariant,
-      fontWeight: FontWeight.w700,
-      letterSpacing: 0.6,
-    );
-    final showing = sections.length == totalCount
-        ? '$totalCount ${_plural(totalCount, 'section')}'
-        : '${sections.length} of $totalCount';
-    final title = activeYear == null ? 'Grade 1–3 Sections (All years)' : 'Grade 1–3 Sections · SY $activeYear';
-
-    return Container(
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(BasaRadius.large),
-        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.7)),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: LayoutBuilder(
-        builder: (context, c) {
-          final wide = c.maxWidth >= 700;
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                color: colors.surfaceContainerLowest,
-                padding: const EdgeInsets.fromLTRB(18, 14, 16, 12),
-                child: Row(
-                  children: [
-                    const IconBadge(Icons.class_outlined, size: 32),
-                    const SizedBox(width: 10),
-                    Expanded(child: Text(title, style: theme.textTheme.titleMedium)),
-                    StatusChip(showing),
-                  ],
-                ),
-              ),
-              Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.65)),
-              if (wide) ...[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 9, 18, 9),
-                  child: Row(
-                    children: [
-                      const SizedBox(width: 48),
-                      Expanded(flex: 3, child: Text('SECTION', style: headerStyle)),
-                      Expanded(flex: 3, child: Text('ADVISER', style: headerStyle)),
-                      SizedBox(width: 110, child: Text('LEARNERS', textAlign: TextAlign.right, style: headerStyle)),
-                      const SizedBox(width: 96),
-                    ],
-                  ),
-                ),
-                Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.45)),
-              ],
-              for (var i = 0; i < sections.length; i++) ...[
-                if (i > 0) Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.35)),
-                _CrlaDirectoryRow(
-                  section: sections[i],
-                  learnerCount: sections[i].id == null ? 0 : (rosters[sections[i].id!]?.length ?? 0),
-                  schoolName: schoolNames?[sections[i].schoolId],
-                  wide: wide,
-                  onTap: () => onOpen(sections[i]),
-                ),
-              ],
-            ],
           );
+
+          return lockViewport ? SizedBox.expand(child: bootstrap) : bootstrap;
         },
       ),
     );
   }
 }
 
-class _CrlaDirectoryRow extends StatelessWidget {
-  final Section section;
-  final int learnerCount;
-  final String? schoolName;
-  final bool wide;
-  final VoidCallback onTap;
-
-  const _CrlaDirectoryRow({
-    required this.section,
-    required this.learnerCount,
-    required this.schoolName,
-    required this.wide,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final adviser = section.adviserName?.trim();
-    final hasAdviser = adviser != null && adviser.isNotEmpty;
-    final subtitle = [
-      'Grade ${section.gradeLevel}',
-      'SY ${section.schoolYear}',
-      if (schoolName != null && schoolName!.trim().isNotEmpty) schoolName!.trim(),
-    ].join(' · ');
-
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-        child: wide
-            ? Row(
-                children: [
-                  LetterBadge('G${section.gradeLevel}', size: 36),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    flex: 3,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          section.sectionName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          subtitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    flex: 3,
-                    child: Text(
-                      hasAdviser ? adviser : 'No adviser assigned',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: hasAdviser
-                          ? theme.textTheme.bodyMedium
-                          : theme.textTheme.bodySmall?.copyWith(
-                              color: colors.onSurfaceVariant.withValues(alpha: 0.75),
-                              fontStyle: FontStyle.italic,
-                            ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  SizedBox(
-                    width: 110,
-                    child: Text(
-                      '$learnerCount ${_plural(learnerCount, 'learner')}',
-                      textAlign: TextAlign.right,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        color: learnerCount == 0 ? colors.onSurfaceVariant : colors.onSurface,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  SizedBox(
-                    width: 84,
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            'Open',
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: colors.primary,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(width: 2),
-                          Icon(Icons.chevron_right_rounded, size: 18, color: colors.primary),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              )
-            : Row(
-                children: [
-                  LetterBadge('G${section.gradeLevel}', size: 36),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          section.sectionName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '$subtitle · $learnerCount ${_plural(learnerCount, 'learner')}',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Icon(Icons.chevron_right_rounded, color: colors.primary),
-                ],
-              ),
-      ),
-    );
-  }
-}
-
-class _CrlaToolbarCard extends StatelessWidget {
-  final TextEditingController searchController;
-  final String searchText;
-  final ValueChanged<String> onSearchChanged;
-  final VoidCallback onClearSearch;
-  final CrlaRound? roundFilter;
-  final ValueChanged<CrlaRound?> onRoundSelected;
-  final String? variantFilter;
-  final ValueChanged<String?> onVariantSelected;
-  final _CoverageFilter coverageFilter;
-  final ValueChanged<_CoverageFilter> onCoverageSelected;
-  final bool hasActiveFilters;
-  final VoidCallback onResetFilters;
+class _CrlaHeader extends StatelessWidget {
+  final String eyebrow;
+  final Section activeSection;
+  final List<Section> allSections;
+  final List<Section> yearSections;
+  final List<String> years;
+  final String activeYear;
+  final Map<int, int> learnerCounts;
+  final ValueChanged<Section> onSelectSection;
+  final ValueChanged<String> onSelectYear;
+  final bool exporting;
+  final VoidCallback? onExport;
   final VoidCallback? onStartAttempt;
 
-  const _CrlaToolbarCard({
-    required this.searchController,
-    required this.searchText,
-    required this.onSearchChanged,
-    required this.onClearSearch,
-    required this.roundFilter,
-    required this.onRoundSelected,
-    required this.variantFilter,
-    required this.onVariantSelected,
-    required this.coverageFilter,
-    required this.onCoverageSelected,
-    required this.hasActiveFilters,
-    required this.onResetFilters,
+  const _CrlaHeader({
+    required this.eyebrow,
+    required this.activeSection,
+    required this.allSections,
+    required this.yearSections,
+    required this.years,
+    required this.activeYear,
+    required this.learnerCounts,
+    required this.onSelectSection,
+    required this.onSelectYear,
+    required this.exporting,
+    required this.onExport,
     required this.onStartAttempt,
   });
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(BasaRadius.large),
-        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.75)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          LayoutBuilder(
-            builder: (context, c) {
-              final narrow = c.maxWidth < 580;
-              final field = TextField(
-                controller: searchController,
-                decoration: InputDecoration(
-                  prefixIcon: const Icon(Icons.search_rounded, size: 18),
-                  labelText: 'Search learner or LRN',
-                  suffixIcon: searchText.isEmpty
-                      ? null
-                      : IconButton(
-                          tooltip: 'Clear search',
-                          icon: const Icon(Icons.close_rounded, size: 18),
-                          onPressed: onClearSearch,
-                        ),
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final adviser = activeSection.adviserName?.trim();
+
+    return LayoutBuilder(
+      builder: (context, box) {
+        final compact = box.maxWidth < 780;
+
+        final sectionDropdown = SizedBox(
+          width: compact ? double.infinity : 255,
+          child: DropdownButtonFormField<int>(
+            key: ValueKey('crla-sec-${activeSection.id}-${allSections.length}'),
+            initialValue: activeSection.id,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'Section',
+              prefixIcon: Icon(Icons.class_outlined, size: 18),
+              isDense: true,
+            ),
+            items: [
+              for (final s in allSections)
+                DropdownMenuItem<int>(
+                  value: s.id,
+                  child: Text(sectionLabel(s), overflow: TextOverflow.ellipsis),
                 ),
-                onChanged: onSearchChanged,
-              );
-              final startBtn = FilledButton.icon(
-                onPressed: onStartAttempt,
-                icon: const Icon(Icons.play_arrow_rounded),
-                label: const Text('Start an attempt'),
-              );
-
-              if (narrow) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [field, const SizedBox(height: 10), startBtn],
-                );
-              }
-
-              return Row(
-                children: [
-                  Expanded(child: field),
-                  if (hasActiveFilters) ...[
-                    const SizedBox(width: 8),
-                    TextButton.icon(
-                      onPressed: onResetFilters,
-                      icon: const Icon(Icons.filter_alt_off_outlined, size: 18),
-                      label: const Text('Reset'),
-                    ),
-                  ],
-                  const SizedBox(width: 10),
-                  startBtn,
-                ],
-              );
+            ],
+            onChanged: (id) {
+              if (id == null) return;
+              final found = allSections.where((s) => s.id == id).firstOrNull;
+              if (found != null) onSelectSection(found);
             },
           ),
-          const SizedBox(height: 10),
-          Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.45)),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              ChoiceChip(
-                label: const Text('All rounds'),
-                selected: roundFilter == null,
-                visualDensity: VisualDensity.compact,
-                onSelected: (_) => onRoundSelected(null),
+        );
+
+        final titleBlock = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              eyebrow,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: colors.primary,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.9,
               ),
-              for (final r in CrlaRound.values)
-                ChoiceChip(
-                  label: Text(r.label),
-                  selected: roundFilter == r,
-                  visualDensity: VisualDensity.compact,
-                  onSelected: (_) => onRoundSelected(roundFilter == r ? null : r),
+            ),
+            const SizedBox(height: 3),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  'Grade ${activeSection.gradeLevel} · ${activeSection.sectionName}',
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: -0.3,
+                  ),
                 ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: colors.surfaceContainerHighest.withValues(alpha: 0.7),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.65)),
+                  ),
+                  child: Text(
+                    'SY ${activeSection.schoolYear}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                if (adviser != null && adviser.isNotEmpty)
+                  Text(
+                    'Adviser: $adviser',
+                    style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                  ),
+              ],
+            ),
+          ],
+        );
+
+        final actions = Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            if (!compact) sectionDropdown,
+            OutlinedButton.icon(
+              onPressed: exporting ? null : onExport,
+              icon: exporting
+                  ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.table_view_outlined, size: 17),
+              label: const Text('Export to Excel'),
+            ),
+            FilledButton.icon(
+              onPressed: onStartAttempt,
+              icon: const Icon(Icons.play_arrow_rounded, size: 18),
+              label: const Text('Start an attempt'),
+            ),
+          ],
+        );
+
+        final switcherStrip = Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              'SECTIONS',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: colors.onSurfaceVariant,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.7,
+              ),
+            ),
+            const SizedBox(width: 2),
+            for (final s in yearSections)
+              () {
+                final selected = s.id == activeSection.id;
+                final count = s.id == null ? 0 : (learnerCounts[s.id!] ?? 0);
+                return InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: () => onSelectSection(s),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? colors.primaryContainer.withValues(alpha: 0.55)
+                          : colors.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: selected
+                            ? colors.primary.withValues(alpha: 0.65)
+                            : colors.outlineVariant.withValues(alpha: 0.6),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'G${s.gradeLevel} ${s.sectionName}',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: selected ? colors.primary : colors.onSurface,
+                            fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          '$count',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: selected ? colors.primary : colors.onSurfaceVariant,
+                            fontWeight: FontWeight.w800,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }(),
+            if (years.length > 1) ...[
               const SizedBox(width: 6),
-              ChoiceChip(
-                label: const Text('All tests'),
-                selected: variantFilter == null,
-                visualDensity: VisualDensity.compact,
-                onSelected: (_) => onVariantSelected(null),
+              PopupMenuButton<String>(
+                onSelected: onSelectYear,
+                itemBuilder: (_) => [
+                  for (final y in years) PopupMenuItem(value: y, child: Text('SY $y')),
+                ],
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: colors.surfaceContainer,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.65)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.calendar_today_outlined, size: 12, color: colors.onSurfaceVariant),
+                      const SizedBox(width: 5),
+                      Text(
+                        'SY $activeYear',
+                        style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(Icons.arrow_drop_down_rounded, size: 15, color: colors.onSurfaceVariant),
+                    ],
+                  ),
+                ),
               ),
-              for (final v in crlaSubjectVariants)
-                ChoiceChip(
-                  label: Text(crlaVariantLabel(v)),
-                  selected: variantFilter == v,
-                  visualDensity: VisualDensity.compact,
-                  onSelected: (_) => onVariantSelected(variantFilter == v ? null : v),
-                ),
             ],
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final f in _CoverageFilter.values)
-                ChoiceChip(
-                  label: Text(f.label),
-                  selected: coverageFilter == f,
-                  visualDensity: VisualDensity.compact,
-                  onSelected: (_) => onCoverageSelected(f),
-                ),
+          ],
+        );
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (compact) ...[
+              titleBlock,
+              const SizedBox(height: 8),
+              sectionDropdown,
+              const SizedBox(height: 8),
+              actions,
+            ] else
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(child: titleBlock),
+                  const SizedBox(width: 12),
+                  actions,
+                ],
+              ),
+            if (yearSections.length > 1 || years.length > 1) ...[
+              const SizedBox(height: 8),
+              switcherStrip,
             ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Unified Split Summary & Distribution Dashboard Card matching Phil-IRI.
+class _LiteracySnapshotRibbon extends StatelessWidget {
+  final int totalLearners;
+  final int assessedCount;
+  final int attemptCount;
+  final String roundLabel;
+  final int atGrade;
+  final int transitioning;
+  final int developing;
+  final int highEmerging;
+  final int lowEmerging;
+  final String? selectedBucket;
+  final ValueChanged<String> onToggleBucket;
+
+  const _LiteracySnapshotRibbon({
+    required this.totalLearners,
+    required this.assessedCount,
+    required this.attemptCount,
+    required this.roundLabel,
+    required this.atGrade,
+    required this.transitioning,
+    required this.developing,
+    required this.highEmerging,
+    required this.lowEmerging,
+    required this.selectedBucket,
+    required this.onToggleBucket,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final pct = totalLearners == 0 ? 0 : ((assessedCount * 100) / totalLearners).round();
+    final profiled = atGrade + transitioning + developing + highEmerging + lowEmerging;
+    final pending = (totalLearners - profiled).clamp(0, totalLearners);
+    final emerging = highEmerging + lowEmerging;
+
+    return BasaDistributionSummaryCard(
+      heroValue: '$assessedCount/$totalLearners',
+      badgeLabel: '$pct% assessed',
+      badgeTone: pct == 100 && totalLearners > 0 ? StatusTone.good : StatusTone.neutral,
+      badgeIcon: pct == 100 && totalLearners > 0
+          ? Icons.check_circle_outline_rounded
+          : Icons.how_to_reg_outlined,
+      stats: [
+        BasaDistributionStat(value: '$totalLearners', label: 'Total Learners'),
+        BasaDistributionStat(value: '$attemptCount', label: attemptCount == 1 ? 'Attempt' : 'Attempts'),
+      ],
+      footnote: '$roundLabel · $profiled profiled · $pending pending',
+      distributionTitle: '${roundLabel.toUpperCase()} READING PROFILE DISTRIBUTION',
+      calloutText: emerging > 0 ? '$emerging emerging' : null,
+      calloutColor: colors.error,
+      totalCount: totalLearners,
+      segments: [
+        BasaDistributionSegment(
+          label: 'At Grade',
+          count: atGrade,
+          color: seriesColorFor(colors, 'reading at grade level'),
+          selected: selectedBucket == 'at_grade',
+          onTap: () => onToggleBucket('at_grade'),
+          showZero: false,
+        ),
+        BasaDistributionSegment(
+          label: 'Transitioning',
+          count: transitioning,
+          color: seriesColorFor(colors, 'transitioning'),
+          selected: selectedBucket == 'transitioning',
+          onTap: () => onToggleBucket('transitioning'),
+          showZero: false,
+        ),
+        BasaDistributionSegment(
+          label: 'Developing',
+          count: developing,
+          color: seriesColorFor(colors, 'developing'),
+          selected: selectedBucket == 'developing',
+          onTap: () => onToggleBucket('developing'),
+          showZero: false,
+        ),
+        BasaDistributionSegment(
+          label: 'High Emerging',
+          count: highEmerging,
+          color: seriesColorFor(colors, 'high emerging'),
+          emphasisColor: highEmerging > 0 ? seriesColorFor(colors, 'high emerging') : null,
+          selected: selectedBucket == 'high_emerging',
+          onTap: () => onToggleBucket('high_emerging'),
+          showZero: false,
+        ),
+        BasaDistributionSegment(
+          label: 'Low Emerging',
+          count: lowEmerging,
+          color: seriesColorFor(colors, 'low emerging'),
+          emphasisColor: lowEmerging > 0 ? colors.error : null,
+          selected: selectedBucket == 'low_emerging',
+          onTap: () => onToggleBucket('low_emerging'),
+          showZero: false,
+        ),
+        BasaDistributionSegment(
+          label: 'Pending',
+          count: pending,
+          color: colors.outline,
+          barColor: colors.surfaceContainerHighest,
+          showZero: false,
+        ),
+      ],
+    );
+  }
+}
+
+class _CrlaFilterBar extends StatelessWidget {
+  final TextEditingController searchController;
+  final String searchText;
+  final ValueChanged<String> onSearchChanged;
+  final VoidCallback onClearSearch;
+  final CrlaRound? roundFilter;
+  final ValueChanged<CrlaRound?> onRoundChanged;
+  final _CoverageFilter coverageFilter;
+  final ValueChanged<_CoverageFilter> onCoverageChanged;
+  final bool hasActiveFilters;
+  final VoidCallback onReset;
+
+  const _CrlaFilterBar({
+    required this.searchController,
+    required this.searchText,
+    required this.onSearchChanged,
+    required this.onClearSearch,
+    required this.roundFilter,
+    required this.onRoundChanged,
+    required this.coverageFilter,
+    required this.onCoverageChanged,
+    required this.hasActiveFilters,
+    required this.onReset,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+
+    final searchBox = TextField(
+      controller: searchController,
+      onChanged: onSearchChanged,
+      decoration: InputDecoration(
+        prefixIcon: const Icon(Icons.search_rounded, size: 18),
+        hintText: 'Search learner name or LRN…',
+        isDense: true,
+        suffixIcon: searchText.isEmpty
+            ? null
+            : IconButton(
+                tooltip: 'Clear search',
+                icon: const Icon(Icons.close_rounded, size: 16),
+                onPressed: onClearSearch,
+              ),
+      ),
+    );
+
+    final roundPills = Wrap(
+      spacing: 5,
+      runSpacing: 5,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(
+          'ROUND',
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: colors.onSurfaceVariant,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.7,
           ),
-        ],
+        ),
+        _SmallFilterPill(label: 'All', selected: roundFilter == null, onTap: () => onRoundChanged(null)),
+        for (final r in CrlaRound.values)
+          _SmallFilterPill(label: r.label, selected: roundFilter == r, onTap: () => onRoundChanged(r)),
+      ],
+    );
+
+    final coveragePills = Wrap(
+      spacing: 5,
+      runSpacing: 5,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(
+          'SHOW',
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: colors.onSurfaceVariant,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.7,
+          ),
+        ),
+        for (final c in _CoverageFilter.values)
+          _SmallFilterPill(label: c.label, selected: coverageFilter == c, onTap: () => onCoverageChanged(c)),
+        if (hasActiveFilters)
+          TextButton(
+            onPressed: onReset,
+            style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+            child: const Text('Reset'),
+          ),
+      ],
+    );
+
+    return Material(
+      color: colors.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(BasaRadius.medium),
+        side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.7)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
+        child: LayoutBuilder(
+          builder: (context, box) {
+            if (box.maxWidth >= 900) {
+              return Row(
+                children: [
+                  Expanded(child: searchBox),
+                  const SizedBox(width: 14),
+                  roundPills,
+                  const SizedBox(width: 14),
+                  coveragePills,
+                ],
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                searchBox,
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 14,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [roundPills, coveragePills],
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
 }
 
-class _CrlaLearnersCard extends StatelessWidget {
+class _SmallFilterPill extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _SmallFilterPill({required this.label, required this.selected, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return InkWell(
+      borderRadius: BorderRadius.circular(999),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: selected ? colors.primaryContainer.withValues(alpha: 0.55) : colors.surfaceContainer,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: selected ? colors.primary.withValues(alpha: 0.65) : colors.outlineVariant.withValues(alpha: 0.55),
+          ),
+        ),
+        child: Text(
+          label,
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: selected ? colors.primary : colors.onSurfaceVariant,
+            fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NoAttemptsNoticeBar extends StatelessWidget {
+  final VoidCallback? onStart;
+  const _NoAttemptsNoticeBar({required this.onStart});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Material(
+      color: colors.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(BasaRadius.medium),
+        side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.65)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Row(
+          children: [
+            Icon(Icons.record_voice_over_outlined, size: 18, color: colors.primary),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'No CRLA attempts in this section yet.',
+                style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700),
+              ),
+            ),
+            if (onStart != null)
+              TextButton(
+                onPressed: onStart,
+                style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                child: const Text('Begin first attempt'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CrlaDesktopTableCard extends StatelessWidget {
   final List<_LearnerCrlaEntry> entries;
-  final int filteredCount;
-  final int totalLearners;
+  final int totalFiltered;
   final int startIdx;
   final int endIdx;
-  final int page;
+  final int currentPage;
   final int totalPages;
-  final String? activeVariant;
-  final String? Function(CrlaAssessment a) profileOf;
-  final ValueChanged<int> onPageChanged;
+  final int rowsPerPage;
+  final CrlaRound? roundFilter;
+  final String? mtHeaderLanguage;
+  final String? Function(CrlaAssessment) profileOf;
+  final ScrollController scrollController;
   final ValueChanged<CrlaAssessment> onOpenAttempt;
-  final void Function(Student? student, String variant) onAssessLearner;
+  final void Function(Student, String variant, {CrlaRound? round}) onAssessLearner;
+  final ValueChanged<int> onRowsPerPageChanged;
+  final ValueChanged<int> onPageChanged;
 
-  const _CrlaLearnersCard({
+  const _CrlaDesktopTableCard({
     required this.entries,
-    required this.filteredCount,
-    required this.totalLearners,
+    required this.totalFiltered,
     required this.startIdx,
     required this.endIdx,
-    required this.page,
+    required this.currentPage,
     required this.totalPages,
-    required this.activeVariant,
+    required this.rowsPerPage,
+    required this.roundFilter,
+    required this.mtHeaderLanguage,
     required this.profileOf,
-    required this.onPageChanged,
+    required this.scrollController,
     required this.onOpenAttempt,
     required this.onAssessLearner,
+    required this.onRowsPerPageChanged,
+    required this.onPageChanged,
   });
 
   @override
@@ -1467,305 +1381,433 @@ class _CrlaLearnersCard extends StatelessWidget {
     final colors = theme.colorScheme;
     final headerStyle = theme.textTheme.labelSmall?.copyWith(
       color: colors.onSurfaceVariant,
+      fontWeight: FontWeight.w800,
+      letterSpacing: 0.7,
+    );
+    final subHeaderStyle = theme.textTheme.labelSmall?.copyWith(
+      color: colors.onSurfaceVariant.withValues(alpha: 0.75),
       fontWeight: FontWeight.w700,
+      fontSize: 10,
       letterSpacing: 0.6,
     );
-    final showing = filteredCount == totalLearners
-        ? '$totalLearners ${_plural(totalLearners, 'learner')}'
-        : '$filteredCount of $totalLearners';
-    final variants = activeVariant == null ? crlaSubjectVariants : [activeVariant!];
 
-    return Container(
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerLow,
+    final mtHeaderText = mtHeaderLanguage == null
+        ? 'MOTHER TONGUE'
+        : 'MOTHER TONGUE · ${mtHeaderLanguage!.toUpperCase()}';
+    final visibleRounds = roundFilter == null ? CrlaRound.values : [roundFilter!];
+
+    return Material(
+      color: colors.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(BasaRadius.large),
-        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.7)),
+        side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.7)),
       ),
       clipBehavior: Clip.antiAlias,
-      child: LayoutBuilder(
-        builder: (context, c) {
-          final wide = c.maxWidth >= 860;
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                color: colors.surfaceContainerLowest,
-                padding: const EdgeInsets.fromLTRB(18, 14, 16, 12),
-                child: Row(
-                  children: [
-                    const IconBadge(Icons.fact_check_outlined, size: 32),
-                    const SizedBox(width: 10),
-                    Expanded(child: Text('Learners & Attempts', style: theme.textTheme.titleMedium)),
-                    StatusChip(showing),
-                  ],
-                ),
-              ),
-              Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.65)),
-              if (wide) ...[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 9, 16, 9),
-                  child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Pinned Table Column Header with BOSY / MOSY / EOSY legend under Mother Tongue
+          Container(
+            color: colors.surfaceContainer,
+            padding: const EdgeInsets.fromLTRB(20, 10, 24, 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(flex: 23, child: Text('LEARNER ($totalFiltered)', style: headerStyle)),
+                const SizedBox(width: 16),
+                Expanded(
+                  flex: 37,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      const SizedBox(width: 48),
-                      Expanded(flex: 3, child: Text('LEARNER', style: headerStyle)),
-                      for (final v in variants) ...[
-                        const SizedBox(width: 10),
-                        Expanded(
-                          flex: activeVariant == null ? 2 : 5,
-                          child: Text(crlaVariantLabel(v).toUpperCase(), style: headerStyle),
-                        ),
-                      ],
-                      const SizedBox(width: 8),
-                      SizedBox(width: 92, child: Text('ACTION', textAlign: TextAlign.right, style: headerStyle)),
-                    ],
-                  ),
-                ),
-                Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.45)),
-              ],
-              for (var i = 0; i < entries.length; i++) ...[
-                if (i > 0) Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.35)),
-                _LearnerCrlaRow(
-                  entry: entries[i],
-                  wide: wide,
-                  variants: variants,
-                  activeVariant: activeVariant,
-                  profileOf: profileOf,
-                  onOpenAttempt: onOpenAttempt,
-                  onAssessLearner: onAssessLearner,
-                ),
-              ],
-              if (totalPages > 1) ...[
-                Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.65)),
-                Container(
-                  color: colors.surfaceContainerLowest,
-                  padding: const EdgeInsets.fromLTRB(18, 12, 16, 12),
-                  child: Wrap(
-                    spacing: 12,
-                    runSpacing: 8,
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        'Showing ${startIdx + 1}–$endIdx of $filteredCount learners · Page ${page + 1} of $totalPages',
-                        style: theme.textTheme.labelMedium?.copyWith(color: colors.onSurfaceVariant),
-                      ),
+                      Text(mtHeaderText, maxLines: 1, overflow: TextOverflow.ellipsis, style: headerStyle),
+                      const SizedBox(height: 5),
                       Row(
-                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          OutlinedButton.icon(
-                            onPressed: page > 0 ? () => onPageChanged(page - 1) : null,
-                            icon: const Icon(Icons.chevron_left_rounded, size: 18),
-                            label: const Text('Prev'),
-                          ),
-                          const SizedBox(width: 8),
-                          OutlinedButton.icon(
-                            onPressed: page + 1 < totalPages ? () => onPageChanged(page + 1) : null,
-                            icon: const Icon(Icons.chevron_right_rounded, size: 18),
-                            label: const Text('Next'),
-                          ),
+                          for (var rIdx = 0; rIdx < visibleRounds.length; rIdx++) ...[
+                            if (rIdx > 0) const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                visibleRounds[rIdx].label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: subHeaderStyle,
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ],
                   ),
                 ),
+                const SizedBox(width: 16),
+                Expanded(flex: 16, child: Text('FILIPINO', style: headerStyle)),
+                const SizedBox(width: 16),
+                Expanded(flex: 16, child: Text('ENGLISH', style: headerStyle)),
+                const SizedBox(width: 16),
+                SizedBox(
+                  width: 118,
+                  child: Text('ACTION', textAlign: TextAlign.right, style: headerStyle),
+                ),
               ],
-            ],
-          );
-        },
+            ),
+          ),
+          Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.5)),
+
+          // Independently Scrollable Learner Rows
+          Expanded(
+            child: Scrollbar(
+              controller: scrollController,
+              thumbVisibility: true,
+              child: ListView.separated(
+                controller: scrollController,
+                itemCount: entries.length,
+                separatorBuilder: (_, _) => Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.35)),
+                itemBuilder: (context, i) {
+                  final entry = entries[i];
+                  final st = entry.student;
+                  final name = st == null
+                      ? entry.label
+                      : [st.lastName, st.firstName].where((p) => p.isNotEmpty).join(', ');
+                  final lrn = st?.lrn ?? '';
+                  final mtAttempts = entry.attempts.where((a) => a.subjectVariant == 'mt').toList();
+
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 11, 24, 11),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        // LEARNER
+                        Expanded(
+                          flex: 23,
+                          child: Row(
+                            children: [
+                              LetterBadge(initialOf(name), size: 34),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.bodyMedium?.copyWith(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                    if (lrn.isNotEmpty)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 1),
+                                        child: Text(
+                                          'LRN $lrn',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: theme.textTheme.labelSmall?.copyWith(
+                                            color: colors.onSurfaceVariant,
+                                            fontSize: 11,
+                                            fontFeatures: const [FontFeature.tabularFigures()],
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+
+                        // MOTHER TONGUE — 3 aligned BOSY / MOSY / EOSY slots with subtle placeholders
+                        Expanded(
+                          flex: 37,
+                          child: _MotherTongueRoundSlots(
+                            rounds: visibleRounds,
+                            student: st,
+                            attempts: mtAttempts,
+                            profileOf: profileOf,
+                            onOpenAttempt: onOpenAttempt,
+                            onAssessRound: (student, round) => onAssessLearner(student, 'mt', round: round),
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+
+                        // FILIPINO
+                        Expanded(
+                          flex: 16,
+                          child: _VariantCompactCell(
+                            variant: 'fil',
+                            student: st,
+                            attempts: entry.attempts.where((a) => a.subjectVariant == 'fil').toList(),
+                            profileOf: profileOf,
+                            onOpenAttempt: onOpenAttempt,
+                            onAssess: (student, v) => onAssessLearner(student, v),
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+
+                        // ENGLISH
+                        Expanded(
+                          flex: 16,
+                          child: _VariantCompactCell(
+                            variant: 'eng',
+                            student: st,
+                            attempts: entry.attempts.where((a) => a.subjectVariant == 'eng').toList(),
+                            profileOf: profileOf,
+                            onOpenAttempt: onOpenAttempt,
+                            onAssess: (student, v) => onAssessLearner(student, v),
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+
+                        // ACTION (Fixed 118px width with comfortable right gutter away from scrollbar)
+                        SizedBox(
+                          width: 118,
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: st == null
+                                ? const SizedBox.shrink()
+                                : OutlinedButton.icon(
+                                    onPressed: () => onAssessLearner(st, 'mt'),
+                                    style: OutlinedButton.styleFrom(
+                                      minimumSize: const Size(0, 34),
+                                      padding: const EdgeInsets.symmetric(horizontal: 13),
+                                      visualDensity: VisualDensity.compact,
+                                    ),
+                                    icon: const Icon(Icons.add_rounded, size: 15),
+                                    label: const Text('Assess', maxLines: 1, softWrap: false),
+                                  ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+
+          // Pinned Pagination Footer
+          Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.5)),
+          _CrlaPaginationFooter(
+            totalFiltered: totalFiltered,
+            startIdx: startIdx,
+            endIdx: endIdx,
+            currentPage: currentPage,
+            totalPages: totalPages,
+            rowsPerPage: rowsPerPage,
+            onRowsPerPageChanged: onRowsPerPageChanged,
+            onPageChanged: onPageChanged,
+          ),
+        ],
       ),
     );
   }
 }
 
-class _LearnerCrlaRow extends StatelessWidget {
-  final _LearnerCrlaEntry entry;
-  final bool wide;
-  final List<String> variants;
-  final String? activeVariant;
-  final String? Function(CrlaAssessment a) profileOf;
+/// Fixed aligned BOSY / MOSY / EOSY slot grid for Mother Tongue so every row
+/// lines up cleanly under the top round legend with subtle placeholders for
+/// unassessed rounds.
+class _MotherTongueRoundSlots extends StatelessWidget {
+  final List<CrlaRound> rounds;
+  final Student? student;
+  final List<CrlaAssessment> attempts;
+  final String? Function(CrlaAssessment) profileOf;
   final ValueChanged<CrlaAssessment> onOpenAttempt;
-  final void Function(Student? student, String variant) onAssessLearner;
+  final void Function(Student, CrlaRound) onAssessRound;
 
-  const _LearnerCrlaRow({
-    required this.entry,
-    required this.wide,
-    required this.variants,
-    required this.activeVariant,
+  const _MotherTongueRoundSlots({
+    required this.rounds,
+    required this.student,
+    required this.attempts,
     required this.profileOf,
     required this.onOpenAttempt,
-    required this.onAssessLearner,
+    required this.onAssessRound,
   });
-
-  Widget _variantSlot(BuildContext context, String variant) {
-    final theme = Theme.of(context);
-    final st = entry.student;
-    final matches = entry.attempts.where((a) => a.subjectVariant == variant).toList();
-    if (matches.isEmpty) {
-      if (st == null) return StatusChip('${_variantShortLabel(variant)}: None', shrink: true);
-      return Align(
-        alignment: Alignment.centerLeft,
-        child: OutlinedButton.icon(
-          onPressed: () => onAssessLearner(st, variant),
-          style: OutlinedButton.styleFrom(
-            minimumSize: const Size(0, 32),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            visualDensity: VisualDensity.compact,
-          ),
-          icon: const Icon(Icons.add_rounded, size: 15),
-          label: Text(_variantShortLabel(variant), style: theme.textTheme.labelSmall),
-        ),
-      );
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (var i = 0; i < matches.length; i++) ...[
-          if (i > 0) const SizedBox(height: 6),
-          _AttemptTile(
-            assessment: matches[i],
-            profile: profileOf(matches[i]),
-            showVariantPrefix: false,
-            onTap: () => onOpenAttempt(matches[i]),
-          ),
-        ],
-      ],
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final st = entry.student;
-    final name = st == null
-        ? entry.label
-        : [st.lastName, st.firstName].where((p) => p.isNotEmpty).join(', ');
-    final lrn = st?.lrn ?? '';
 
-    final assessBtn = st == null
-        ? const SizedBox.shrink()
-        : TextButton.icon(
-            onPressed: () => onAssessLearner(st, activeVariant ?? 'mt'),
-            icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
-            label: const Text('Assess'),
-          );
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 12, 16, 12),
-      child: wide
-          ? Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                LetterBadge(initialOf(name), size: 36),
-                const SizedBox(width: 12),
-                Expanded(
-                  flex: 3,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-                      ),
-                      if (lrn.isNotEmpty) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          'LRN $lrn',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                for (final v in variants) ...[
-                  const SizedBox(width: 10),
-                  Expanded(
-                    flex: activeVariant == null ? 2 : 5,
-                    child: _variantSlot(context, v),
-                  ),
-                ],
-                const SizedBox(width: 8),
-                SizedBox(
-                  width: 92,
-                  child: Align(alignment: Alignment.centerRight, child: assessBtn),
-                ),
-              ],
-            )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    LetterBadge(initialOf(name), size: 36),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+    return Row(
+      children: [
+        for (var idx = 0; idx < rounds.length; idx++) ...[
+          if (idx > 0) const SizedBox(width: 8),
+          Expanded(
+            child: () {
+              final round = rounds[idx];
+              final a = attempts.where((x) => x.round == round).firstOrNull;
+              if (a == null) {
+                return Tooltip(
+                  message: student == null ? '${round.label} · Not assessed' : 'Start ${round.label} Mother Tongue',
+                  child: Material(
+                    color: colors.surfaceContainer.withValues(alpha: 0.30),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(BasaRadius.small),
+                      side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.32)),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: student == null ? null : () => onAssessRound(student!, round),
+                      child: Container(
+                        height: 30,
+                        alignment: Alignment.center,
+                        child: Text(
+                          '—',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: colors.onSurfaceVariant.withValues(alpha: 0.45),
+                            fontWeight: FontWeight.w700,
                           ),
-                          if (lrn.isNotEmpty)
-                            Text(
-                              'LRN $lrn',
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }
+
+              final profile = profileOf(a);
+              final hasProfile = profile != null && profile.trim().isNotEmpty;
+              final accent = hasProfile ? seriesColorFor(colors, profile) : colors.onSurfaceVariant;
+              final shortProfile = hasProfile ? _shortProfileLabel(profile) : 'In progress';
+              final subtleText = hasProfile
+                  ? (Color.lerp(colors.onSurface, accent, 0.35) ?? colors.onSurface)
+                  : colors.onSurfaceVariant;
+
+              return Tooltip(
+                message: '${round.label} · ${a.language} · ${profile ?? 'No profile yet'}',
+                child: Material(
+                  color: colors.surfaceContainer.withValues(alpha: 0.72),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(BasaRadius.small),
+                    side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.55)),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => onOpenAttempt(a),
+                    child: Container(
+                      height: 30,
+                      padding: const EdgeInsets.symmetric(horizontal: 9),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              color: hasProfile ? accent.withValues(alpha: 0.88) : colors.outline,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              shortProfile,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: subtleText,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 11,
+                              ),
                             ),
+                          ),
                         ],
                       ),
                     ),
-                    assessBtn,
-                  ],
-                ),
-                const SizedBox(height: 10),
-                for (final v in variants) ...[
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          crlaVariantLabel(v).toUpperCase(),
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: colors.onSurfaceVariant,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.6,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        _variantSlot(context, v),
-                      ],
-                    ),
                   ),
-                ],
-              ],
-            ),
+                ),
+              );
+            }(),
+          ),
+        ],
+      ],
     );
   }
 }
 
-class _AttemptTile extends StatelessWidget {
+class _VariantCompactCell extends StatelessWidget {
+  final String variant;
+  final Student? student;
+  final List<CrlaAssessment> attempts;
+  final String? Function(CrlaAssessment) profileOf;
+  final ValueChanged<CrlaAssessment> onOpenAttempt;
+  final void Function(Student, String variant) onAssess;
+
+  const _VariantCompactCell({
+    required this.variant,
+    required this.student,
+    required this.attempts,
+    required this.profileOf,
+    required this.onOpenAttempt,
+    required this.onAssess,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+
+    if (attempts.isEmpty) {
+      if (student == null) {
+        return Text('—', style: theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant));
+      }
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(999),
+          onTap: () => onAssess(student!, variant),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+            decoration: BoxDecoration(
+              color: colors.surfaceContainer.withValues(alpha: 0.55),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.55)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.add_rounded, size: 14, color: colors.onSurfaceVariant),
+                const SizedBox(width: 5),
+                Text(
+                  _variantShortLabel(variant),
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      children: [
+        for (final a in attempts)
+          _CompactAttemptPill(
+            assessment: a,
+            profile: profileOf(a),
+            onTap: () => onOpenAttempt(a),
+          ),
+      ],
+    );
+  }
+}
+
+class _CompactAttemptPill extends StatelessWidget {
   final CrlaAssessment assessment;
   final String? profile;
-  final bool showVariantPrefix;
   final VoidCallback onTap;
 
-  const _AttemptTile({
+  const _CompactAttemptPill({
     required this.assessment,
     required this.profile,
-    required this.showVariantPrefix,
     required this.onTap,
   });
 
@@ -1775,59 +1817,312 @@ class _AttemptTile extends StatelessWidget {
     final colors = theme.colorScheme;
     final hasProfile = profile != null && profile!.trim().isNotEmpty;
     final accent = hasProfile ? seriesColorFor(colors, profile!) : colors.onSurfaceVariant;
-    final bg = hasProfile ? accent.withValues(alpha: 0.11) : colors.surfaceContainerHigh;
-    final border = hasProfile ? accent.withValues(alpha: 0.36) : colors.outlineVariant.withValues(alpha: 0.7);
-    final header = showVariantPrefix
-        ? '${assessment.round.label} · ${_variantShortLabel(assessment.subjectVariant)} (${assessment.language})'
-        : '${assessment.round.label} · ${assessment.language}';
+    final shortProfile = hasProfile ? _shortProfileLabel(profile!) : 'In progress';
+    final subtleText = hasProfile
+        ? (Color.lerp(colors.onSurface, accent, 0.35) ?? colors.onSurface)
+        : colors.onSurfaceVariant;
+
+    return Tooltip(
+      message: '${assessment.round.label} · ${assessment.language} · ${profile ?? 'No profile yet'}',
+      child: Material(
+        color: colors.surfaceContainer.withValues(alpha: 0.72),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(BasaRadius.small),
+          side: BorderSide(
+            color: colors.outlineVariant.withValues(alpha: 0.55),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 5.5,
+                  height: 5.5,
+                  decoration: BoxDecoration(
+                    color: hasProfile ? accent.withValues(alpha: 0.85) : colors.outline,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 7),
+                Text(
+                  assessment.round.label,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 11,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    shortProfile,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: subtleText,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 11.5,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 3),
+                Icon(Icons.chevron_right_rounded, size: 14, color: colors.onSurfaceVariant.withValues(alpha: 0.75)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MobileCrlaLearnerCard extends StatelessWidget {
+  final _LearnerCrlaEntry entry;
+  final String? Function(CrlaAssessment) profileOf;
+  final ValueChanged<CrlaAssessment> onOpenAttempt;
+  final void Function(Student, String variant) onAssessLearner;
+
+  const _MobileCrlaLearnerCard({
+    required this.entry,
+    required this.profileOf,
+    required this.onOpenAttempt,
+    required this.onAssessLearner,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final st = entry.student;
+    final name = st == null ? entry.label : [st.lastName, st.firstName].where((p) => p.isNotEmpty).join(', ');
+    final lrn = st?.lrn ?? '';
 
     return Material(
-      color: bg,
+      color: colors.surfaceContainerLow,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(BasaRadius.small),
-        side: BorderSide(color: border),
+        borderRadius: BorderRadius.circular(BasaRadius.medium),
+        side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.7)),
       ),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(BasaRadius.small),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 11, 12, 11),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                LetterBadge(initialOf(name), size: 34),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w800),
+                      ),
+                      if (lrn.isNotEmpty)
+                        Text(
+                          'LRN $lrn',
+                          style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
+                        ),
+                    ],
+                  ),
+                ),
+                if (st != null)
+                  OutlinedButton.icon(
+                    onPressed: () => onAssessLearner(st, 'mt'),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 30),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    icon: const Icon(Icons.add_rounded, size: 15),
+                    label: const Text('Assess', maxLines: 1, softWrap: false),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            for (final v in crlaSubjectVariants)
+              Padding(
+                padding: const EdgeInsets.only(top: 5),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Text(
-                      header,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: colors.onSurfaceVariant,
-                        fontWeight: FontWeight.w600,
+                    SizedBox(
+                      width: 34,
+                      child: Text(
+                        _variantShortLabel(v),
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      hasProfile ? profile! : 'No profile yet',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        color: accent,
-                        fontWeight: FontWeight.w700,
+                    Expanded(
+                      child: _VariantCompactCell(
+                        variant: v,
+                        student: st,
+                        attempts: entry.attempts.where((a) => a.subjectVariant == v).toList(),
+                        profileOf: profileOf,
+                        onOpenAttempt: onOpenAttempt,
+                        onAssess: onAssessLearner,
                       ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(width: 4),
-              Icon(Icons.chevron_right_rounded, size: 16, color: colors.onSurfaceVariant),
-            ],
-          ),
+          ],
         ),
       ),
     );
+  }
+}
+
+class _CrlaPaginationFooter extends StatelessWidget {
+  final int totalFiltered;
+  final int startIdx;
+  final int endIdx;
+  final int currentPage;
+  final int totalPages;
+  final int rowsPerPage;
+  final ValueChanged<int> onRowsPerPageChanged;
+  final ValueChanged<int> onPageChanged;
+  final bool standalone;
+
+  const _CrlaPaginationFooter({
+    required this.totalFiltered,
+    required this.startIdx,
+    required this.endIdx,
+    required this.currentPage,
+    required this.totalPages,
+    required this.rowsPerPage,
+    required this.onRowsPerPageChanged,
+    required this.onPageChanged,
+    this.standalone = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+
+    final content = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 8,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            totalFiltered == 0
+                ? 'Showing 0 learners'
+                : 'Showing ${startIdx + 1}–$endIdx of $totalFiltered ${totalFiltered == 1 ? 'learner' : 'learners'}',
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: colors.onSurfaceVariant,
+              fontWeight: FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          Wrap(
+            spacing: 10,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Rows:', style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant)),
+                  const SizedBox(width: 6),
+                  PopupMenuButton<int>(
+                    onSelected: onRowsPerPageChanged,
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 15, child: Text('15 per page')),
+                      PopupMenuItem(value: 25, child: Text('25 per page')),
+                      PopupMenuItem(value: 50, child: Text('50 per page')),
+                    ],
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: colors.surfaceContainer,
+                        borderRadius: BorderRadius.circular(BasaRadius.small),
+                        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.65)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '$rowsPerPage',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          Icon(Icons.arrow_drop_down_rounded, size: 16, color: colors.onSurfaceVariant),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  OutlinedButton(
+                    onPressed: currentPage > 0 ? () => onPageChanged(currentPage - 1) : null,
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 30),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    child: const Text('Prev'),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    child: Text(
+                      'Page ${currentPage + 1} / $totalPages',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                  OutlinedButton(
+                    onPressed: currentPage < totalPages - 1 ? () => onPageChanged(currentPage + 1) : null,
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 30),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    child: const Text('Next'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    if (standalone) {
+      return Material(
+        color: colors.surfaceContainerLow,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(BasaRadius.medium),
+          side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.7)),
+        ),
+        child: content,
+      );
+    }
+    return Container(color: colors.surfaceContainer.withValues(alpha: 0.5), child: content);
   }
 }
 
@@ -2030,7 +2325,3 @@ class _StartDialogState extends State<_StartDialog> {
     );
   }
 }
-
-int _gradeNum(String g) => int.tryParse(g.trim()) ?? 999;
-
-String _plural(int count, String singular) => count == 1 ? singular : '${singular}s';

@@ -144,7 +144,7 @@ class PhilIriSectionScreen extends StatefulWidget {
 }
 
 class _PhilIriSectionScreenState extends State<PhilIriSectionScreen> {
-  static const List<int> _pageSizes = [12, 20, 50];
+  static const List<int> _pageSizes = [10, 20, 50];
 
   // Remembered during the session so returning skips re-picking.
   static String? _rememberedYear;
@@ -161,7 +161,7 @@ class _PhilIriSectionScreenState extends State<PhilIriSectionScreen> {
   _PhilIriFilter _filter = _PhilIriFilter.all;
   _PhilIriSort _sort = _PhilIriSort.name;
   bool _sortAscending = true;
-  int _rowsPerPage = 12;
+  int _rowsPerPage = 10;
   int _page = 0;
 
   int _workspaceReload = 0;
@@ -170,6 +170,7 @@ class _PhilIriSectionScreenState extends State<PhilIriSectionScreen> {
   bool _exporting = false;
 
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _listScroll = ScrollController();
 
   @override
   void initState() {
@@ -182,7 +183,14 @@ class _PhilIriSectionScreenState extends State<PhilIriSectionScreen> {
   @override
   void dispose() {
     _searchController.dispose();
+    _listScroll.dispose();
     super.dispose();
+  }
+
+  void _scrollListTop() {
+    if (_listScroll.hasClients) {
+      _listScroll.jumpTo(0);
+    }
   }
 
   void _clearSearch() {
@@ -201,6 +209,7 @@ class _PhilIriSectionScreenState extends State<PhilIriSectionScreen> {
       _page = 0;
       _clearSearch();
     });
+    _scrollListTop();
   }
 
   void _selectRound(PhilIriRound round) {
@@ -210,6 +219,7 @@ class _PhilIriSectionScreenState extends State<PhilIriSectionScreen> {
       _filter = _PhilIriFilter.all;
       _page = 0;
     });
+    _scrollListTop();
   }
 
   Future<void> _openSession(int id) async {
@@ -423,10 +433,10 @@ class _PhilIriSectionScreenState extends State<PhilIriSectionScreen> {
           ),
         ],
       ),
-      body: PageBody(
-        maxWidth: 1220,
-        children: [
-          LoadView<_PhilIriWorkspaceData>(
+      body: LayoutBuilder(
+        builder: (context, viewport) {
+          final lockViewport = viewport.maxWidth >= 860 && viewport.maxHeight >= 520;
+          return LoadView<_PhilIriWorkspaceData>(
             where: 'PhilIriSection',
             reloadKey: '$_year-${_round.name}-$_workspaceReload',
             loadingLabel: 'Loading Grade 4–10 sections…',
@@ -510,8 +520,8 @@ class _PhilIriSectionScreenState extends State<PhilIriSectionScreen> {
               final schoolNameById = {for (final e in schoolById.entries) e.key: e.value.schoolName};
 
               if (data.allSections.isEmpty) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                return PageBody(
+                  maxWidth: 1220,
                   children: [
                     _PhilIriHeader(
                       hierarchy: hierarchy,
@@ -533,58 +543,89 @@ class _PhilIriSectionScreenState extends State<PhilIriSectionScreen> {
               }
 
               if (selectedSection == null || _browsingSections) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                final header = _PhilIriHeader(
+                  hierarchy: hierarchy,
+                  years: data.years,
+                  activeYear: data.activeYear,
+                  onYearChanged: (y) {
+                    _rememberedYear = y;
+                    _rememberedSectionId = null;
+                    setState(() {
+                      _year = y;
+                      _selectedSectionId = null;
+                      _browsingSections = false;
+                      _page = 0;
+                      _clearSearch();
+                    });
+                    _scrollListTop();
+                  },
+                  schools: superadmin && data.schools.length > 1 ? data.schools : const [],
+                  selectedSchoolId: _superadminSchoolId,
+                  onSchoolChanged: (id) {
+                    setState(() {
+                      _superadminSchoolId = id;
+                      _selectedSectionId = null;
+                      _page = 0;
+                    });
+                    _scrollListTop();
+                  },
+                  exportButton: null,
+                );
+                final controlBar = _PhilIriControlBar(
+                  sections: scopedSections,
+                  selected: selectedSection,
+                  schoolNames: multiSchool ? schoolNameById : null,
+                  round: _round,
+                  browsingSections: true,
+                  onSectionChanged: (s) {
+                    if (s != null) _selectSection(s);
+                  },
+                  onRoundChanged: _selectRound,
+                  onToggleBrowse: selectedSection == null
+                      ? null
+                      : () => setState(() => _browsingSections = false),
+                );
+                final quickPick = _PhilIriSectionQuickPickGrid(
+                  sections: scopedSections,
+                  selectedId: selectedSection?.id,
+                  round: _round,
+                  learnerCounts: data.learnerCounts,
+                  assessedCounts: data.assessedCounts,
+                  schoolNames: multiSchool ? schoolNameById : null,
+                  onPick: _selectSection,
+                );
+
+                if (lockViewport) {
+                  return Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1220),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(22, 12, 22, 14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            header,
+                            const SizedBox(height: 10),
+                            controlBar,
+                            const SizedBox(height: 12),
+                            Expanded(
+                              child: SingleChildScrollView(child: quickPick),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }
+
+                return PageBody(
+                  maxWidth: 1220,
                   children: [
-                    _PhilIriHeader(
-                      hierarchy: hierarchy,
-                      years: data.years,
-                      activeYear: data.activeYear,
-                      onYearChanged: (y) {
-                        _rememberedYear = y;
-                        _rememberedSectionId = null;
-                        setState(() {
-                          _year = y;
-                          _selectedSectionId = null;
-                          _browsingSections = false;
-                          _page = 0;
-                          _clearSearch();
-                        });
-                      },
-                      schools: superadmin && data.schools.length > 1 ? data.schools : const [],
-                      selectedSchoolId: _superadminSchoolId,
-                      onSchoolChanged: (id) => setState(() {
-                        _superadminSchoolId = id;
-                        _selectedSectionId = null;
-                        _page = 0;
-                      }),
-                      exportButton: null,
-                    ),
+                    header,
                     const SizedBox(height: 12),
-                    _PhilIriControlBar(
-                      sections: scopedSections,
-                      selected: selectedSection,
-                      schoolNames: multiSchool ? schoolNameById : null,
-                      round: _round,
-                      browsingSections: true,
-                      onSectionChanged: (s) {
-                        if (s != null) _selectSection(s);
-                      },
-                      onRoundChanged: _selectRound,
-                      onToggleBrowse: selectedSection == null
-                          ? null
-                          : () => setState(() => _browsingSections = false),
-                    ),
+                    controlBar,
                     const SizedBox(height: 14),
-                    _PhilIriSectionQuickPickGrid(
-                      sections: scopedSections,
-                      selectedId: selectedSection?.id,
-                      round: _round,
-                      learnerCounts: data.learnerCounts,
-                      assessedCounts: data.assessedCounts,
-                      schoolNames: multiSchool ? schoolNameById : null,
-                      onPick: _selectSection,
-                    ),
+                    quickPick,
                   ],
                 );
               }
@@ -673,234 +714,321 @@ class _PhilIriSectionScreenState extends State<PhilIriSectionScreen> {
                   final inProgressSessions =
                       sectionData.sessions.where((a) => a.status == PhilIriStatus.inProgress).length;
 
+                  final effectiveRowsPerPage = _pageSizes.contains(_rowsPerPage) ? _rowsPerPage : _pageSizes.first;
                   final filteredRows = _applyFilterAndSort(allRows);
-                  final totalPages = filteredRows.isEmpty ? 1 : ((filteredRows.length - 1) ~/ _rowsPerPage) + 1;
+                  final totalPages = filteredRows.isEmpty ? 1 : ((filteredRows.length - 1) ~/ effectiveRowsPerPage) + 1;
                   final safePage = _page.clamp(0, totalPages - 1);
-                  final startIndex = safePage * _rowsPerPage;
-                  final endIndex = (startIndex + _rowsPerPage).clamp(0, filteredRows.length);
+                  final startIndex = safePage * effectiveRowsPerPage;
+                  final endIndex = (startIndex + effectiveRowsPerPage).clamp(0, filteredRows.length);
                   final pageRows = filteredRows.isEmpty
                       ? const <_LearnerRow>[]
                       : filteredRows.sublist(startIndex, endIndex);
 
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _PhilIriHeader(
-                        hierarchy: hierarchy,
-                        years: data.years,
-                        activeYear: data.activeYear,
-                        onYearChanged: (y) {
-                          _rememberedYear = y;
-                          _rememberedSectionId = null;
-                          setState(() {
-                            _year = y;
-                            _selectedSectionId = null;
-                            _browsingSections = false;
-                            _page = 0;
-                            _clearSearch();
-                          });
-                        },
-                        schools: superadmin && data.schools.length > 1 ? data.schools : const [],
-                        selectedSchoolId: _superadminSchoolId,
-                        onSchoolChanged: (id) => setState(() {
-                          _superadminSchoolId = id;
-                          _selectedSectionId = null;
-                          _page = 0;
-                        }),
-                        exportButton: _PhilIriExportButton(
-                          exporting: _exporting,
-                          enabled: filteredRows.isNotEmpty,
-                          onPressed: () => _exportExcel(
-                            section: currentSection,
-                            schoolName: currentSchoolName,
-                            rowsToExport: filteredRows,
+                  final header = _PhilIriHeader(
+                    hierarchy: hierarchy,
+                    years: data.years,
+                    activeYear: data.activeYear,
+                    onYearChanged: (y) {
+                      _rememberedYear = y;
+                      _rememberedSectionId = null;
+                      setState(() {
+                        _year = y;
+                        _selectedSectionId = null;
+                        _browsingSections = false;
+                        _page = 0;
+                        _clearSearch();
+                      });
+                      _scrollListTop();
+                    },
+                    schools: superadmin && data.schools.length > 1 ? data.schools : const [],
+                    selectedSchoolId: _superadminSchoolId,
+                    onSchoolChanged: (id) {
+                      setState(() {
+                        _superadminSchoolId = id;
+                        _selectedSectionId = null;
+                        _page = 0;
+                      });
+                      _scrollListTop();
+                    },
+                    exportButton: _PhilIriExportButton(
+                      exporting: _exporting,
+                      enabled: filteredRows.isNotEmpty,
+                      onPressed: () => _exportExcel(
+                        section: currentSection,
+                        schoolName: currentSchoolName,
+                        rowsToExport: filteredRows,
+                      ),
+                    ),
+                    primaryAction: FilledButton.icon(
+                      onPressed: sectionData.learners.isEmpty
+                          ? null
+                          : () => _startPicker(
+                              section: currentSection,
+                              learners: sectionData.learners,
+                              rows: allRows,
+                            ),
+                      icon: const Icon(Icons.play_arrow_rounded, size: 19),
+                      label: Text('Start a ${_round.label} session'),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 42),
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                      ),
+                    ),
+                  );
+
+                  final controlBar = _PhilIriControlBar(
+                    sections: scopedSections,
+                    selected: currentSection,
+                    schoolNames: multiSchool ? schoolNameById : null,
+                    round: _round,
+                    browsingSections: false,
+                    onSectionChanged: (s) {
+                      if (s != null) _selectSection(s);
+                    },
+                    onRoundChanged: _selectRound,
+                    onToggleBrowse: scopedSections.length > 1
+                        ? () => setState(() => _browsingSections = true)
+                        : null,
+                  );
+
+                  final operationalStrip = _PhilIriOperationalStrip(
+                    round: _round,
+                    totalLearners: totalLearners,
+                    assessedCount: assessedCount,
+                    independentCount: independentCount,
+                    instructionalCount: instructionalCount,
+                    needsSupportCount: needsSupportCount,
+                    sessionsHeld: sectionData.sessions.length,
+                    finalizedSessions: finalizedSessions,
+                    completedSessions: completedSessions,
+                    inProgressSessions: inProgressSessions,
+                    onSelectFilter: (f) {
+                      setState(() {
+                        _filter = f;
+                        _page = 0;
+                      });
+                      _scrollListTop();
+                    },
+                  );
+
+                  Widget buildRowWidget(int i) => _LearnerRosterRow(
+                    row: pageRows[i],
+                    round: _round,
+                    striped: i.isOdd,
+                    onOpenPrimary: () {
+                      final latest = pageRows[i].latestSession;
+                      if (latest?.id != null) {
+                        _openSession(latest!.id!);
+                      } else {
+                        _startForStudent(
+                          currentSection,
+                          pageRows[i].student,
+                          askFirst: true,
+                        );
+                      }
+                    },
+                    onOpenSession: _openSession,
+                    onOpenResults: () => _openResults(pageRows[i].student, currentSection),
+                    onStartNew: () => _startForStudent(
+                      currentSection,
+                      pageRows[i].student,
+                      askFirst: true,
+                    ),
+                  );
+
+                  Widget buildRosterWorkspace({required bool fillHeight}) {
+                    final dividerColor = Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.45);
+                    final Widget bodyWidget;
+                    if (allRows.isEmpty) {
+                      bodyWidget = Center(
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.all(20),
+                          child: const EmptyNote(
+                            'No learners enrolled in this section on this device yet.',
+                            icon: Icons.person_search_outlined,
                           ),
                         ),
-                        primaryAction: FilledButton.icon(
-                          onPressed: sectionData.learners.isEmpty
-                              ? null
-                              : () => _startPicker(
-                                  section: currentSection,
-                                  learners: sectionData.learners,
-                                  rows: allRows,
-                                ),
-                          icon: const Icon(Icons.play_arrow_rounded, size: 19),
-                          label: Text('Start a ${_round.label} session'),
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size(0, 42),
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                      );
+                    } else if (filteredRows.isEmpty) {
+                      bodyWidget = Center(
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.all(20),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const EmptyNote(
+                                'No learners match the current search or filter.',
+                                icon: Icons.search_off_rounded,
+                              ),
+                              const SizedBox(height: 8),
+                              TextButton.icon(
+                                onPressed: () {
+                                  setState(() {
+                                    _filter = _PhilIriFilter.all;
+                                    _clearSearch();
+                                  });
+                                  _scrollListTop();
+                                },
+                                icon: const Icon(Icons.filter_alt_off_outlined, size: 18),
+                                label: const Text('Reset filters'),
+                              ),
+                            ],
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 14),
-                      _PhilIriControlBar(
-                        sections: scopedSections,
-                        selected: currentSection,
-                        schoolNames: multiSchool ? schoolNameById : null,
-                        round: _round,
-                        browsingSections: false,
-                        onSectionChanged: (s) {
-                          if (s != null) _selectSection(s);
-                        },
-                        onRoundChanged: _selectRound,
-                        onToggleBrowse: scopedSections.length > 1
-                            ? () => setState(() => _browsingSections = true)
-                            : null,
-                      ),
-                      const SizedBox(height: 12),
-                      _PhilIriOperationalStrip(
-                        round: _round,
-                        totalLearners: totalLearners,
-                        assessedCount: assessedCount,
-                        independentCount: independentCount,
-                        instructionalCount: instructionalCount,
-                        needsSupportCount: needsSupportCount,
-                        sessionsHeld: sectionData.sessions.length,
-                        finalizedSessions: finalizedSessions,
-                        completedSessions: completedSessions,
-                        inProgressSessions: inProgressSessions,
-                        onSelectFilter: (f) => setState(() {
-                          _filter = f;
-                          _page = 0;
-                        }),
-                      ),
-                      const SizedBox(height: 14),
-                      _PhilIriRosterWorkspace(
-                        round: _round,
-                        searchController: _searchController,
-                        search: _search,
-                        onSearchChanged: (v) => setState(() {
+                      );
+                    } else if (fillHeight) {
+                      bodyWidget = Scrollbar(
+                        controller: _listScroll,
+                        thumbVisibility: true,
+                        child: ListView.separated(
+                          controller: _listScroll,
+                          itemCount: pageRows.length,
+                          separatorBuilder: (context, index) => Divider(
+                            height: 1,
+                            thickness: 1,
+                            color: dividerColor,
+                          ),
+                          itemBuilder: (context, i) => buildRowWidget(i),
+                        ),
+                      );
+                    } else {
+                      bodyWidget = Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (var i = 0; i < pageRows.length; i++) ...[
+                            if (i > 0)
+                              Divider(
+                                height: 1,
+                                thickness: 1,
+                                color: dividerColor,
+                              ),
+                            buildRowWidget(i),
+                          ],
+                        ],
+                      );
+                    }
+
+                    return _PhilIriRosterWorkspace(
+                      fillHeight: fillHeight,
+                      round: _round,
+                      searchController: _searchController,
+                      search: _search,
+                      onSearchChanged: (v) {
+                        setState(() {
                           _search = v;
                           _page = 0;
-                        }),
-                        onClearSearch: () => setState(_clearSearch),
-                        filter: _filter,
-                        onFilterChanged: (f) => setState(() {
+                        });
+                        _scrollListTop();
+                      },
+                      onClearSearch: () {
+                        setState(_clearSearch);
+                        _scrollListTop();
+                      },
+                      filter: _filter,
+                      onFilterChanged: (f) {
+                        setState(() {
                           _filter = f;
                           _page = 0;
-                        }),
-                        counts: {
-                          _PhilIriFilter.all: totalLearners,
-                          _PhilIriFilter.assessed: assessedCount,
-                          _PhilIriFilter.notAssessed: notAssessedCount,
-                          _PhilIriFilter.independent: independentCount,
-                          _PhilIriFilter.instructional: instructionalCount,
-                          _PhilIriFilter.needsSupport: needsSupportCount,
-                        },
-                        sort: _sort,
-                        sortAscending: _sortAscending,
-                        onSortChanged: (s) => setState(() {
+                        });
+                        _scrollListTop();
+                      },
+                      counts: {
+                        _PhilIriFilter.all: totalLearners,
+                        _PhilIriFilter.assessed: assessedCount,
+                        _PhilIriFilter.notAssessed: notAssessedCount,
+                        _PhilIriFilter.independent: independentCount,
+                        _PhilIriFilter.instructional: instructionalCount,
+                        _PhilIriFilter.needsSupport: needsSupportCount,
+                      },
+                      sort: _sort,
+                      sortAscending: _sortAscending,
+                      onSortChanged: (s) {
+                        setState(() {
                           _sort = s;
                           _sortAscending = s != _PhilIriSort.latestSession;
                           _page = 0;
-                        }),
-                        onToggleDirection: () => setState(() {
+                        });
+                        _scrollListTop();
+                      },
+                      onToggleDirection: () {
+                        setState(() {
                           _sortAscending = !_sortAscending;
                           _page = 0;
-                        }),
-                        body: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 180),
-                          child: KeyedSubtree(
-                            key: ValueKey<String>(
-                              'piri-${currentSection.id}-${_round.name}-${_filter.name}-${_sort.name}-$_sortAscending-$safePage-$_rowsPerPage-${_search.trim()}',
-                            ),
-                            child: allRows.isEmpty
-                                ? const Padding(
-                                    padding: EdgeInsets.all(20),
-                                    child: EmptyNote(
-                                      'No learners enrolled in this section on this device yet.',
-                                      icon: Icons.person_search_outlined,
-                                    ),
-                                  )
-                                : filteredRows.isEmpty
-                                ? Padding(
-                                    padding: const EdgeInsets.all(20),
-                                    child: Column(
-                                      children: [
-                                        const EmptyNote(
-                                          'No learners match the current search or filter.',
-                                          icon: Icons.search_off_rounded,
-                                        ),
-                                        const SizedBox(height: 8),
-                                        TextButton.icon(
-                                          onPressed: () => setState(() {
-                                            _filter = _PhilIriFilter.all;
-                                            _clearSearch();
-                                          }),
-                                          icon: const Icon(Icons.filter_alt_off_outlined, size: 18),
-                                          label: const Text('Reset filters'),
-                                        ),
-                                      ],
-                                    ),
-                                  )
-                                : Column(
-                                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                                    children: [
-                                      for (var i = 0; i < pageRows.length; i++) ...[
-                                        if (i > 0)
-                                          Divider(
-                                            height: 1,
-                                            thickness: 1,
-                                            color: Theme.of(context)
-                                                .colorScheme
-                                                .outlineVariant
-                                                .withValues(alpha: 0.45),
-                                          ),
-                                        _LearnerRosterRow(
-                                          row: pageRows[i],
-                                          round: _round,
-                                          striped: i.isOdd,
-                                          onOpenPrimary: () {
-                                            final latest = pageRows[i].latestSession;
-                                            if (latest?.id != null) {
-                                              _openSession(latest!.id!);
-                                            } else {
-                                              _startForStudent(
-                                                currentSection,
-                                                pageRows[i].student,
-                                                askFirst: true,
-                                              );
-                                            }
-                                          },
-                                          onOpenSession: _openSession,
-                                          onOpenResults: () =>
-                                              _openResults(pageRows[i].student, currentSection),
-                                          onStartNew: () => _startForStudent(
-                                            currentSection,
-                                            pageRows[i].student,
-                                            askFirst: true,
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                          ),
-                        ),
-                        footer: filteredRows.isEmpty
-                            ? null
-                            : _PhilIriPaginationBar(
-                                rowsPerPage: _rowsPerPage,
-                                pageSizes: _pageSizes,
-                                startIndex: startIndex,
-                                endIndex: endIndex,
-                                totalCount: filteredRows.length,
-                                onRowsPerPageChanged: (n) => setState(() {
+                        });
+                        _scrollListTop();
+                      },
+                      body: bodyWidget,
+                      footer: filteredRows.isEmpty
+                          ? null
+                          : _PhilIriPaginationBar(
+                              rowsPerPage: effectiveRowsPerPage,
+                              pageSizes: _pageSizes,
+                              startIndex: startIndex,
+                              endIndex: endIndex,
+                              totalCount: filteredRows.length,
+                              onRowsPerPageChanged: (n) {
+                                setState(() {
                                   _rowsPerPage = n;
                                   _page = 0;
-                                }),
-                                onPrev: safePage > 0 ? () => setState(() => _page = safePage - 1) : null,
-                                onNext: safePage + 1 < totalPages
-                                    ? () => setState(() => _page = safePage + 1)
-                                    : null,
-                              ),
+                                });
+                                _scrollListTop();
+                              },
+                              onPrev: safePage > 0
+                                  ? () {
+                                      setState(() => _page = safePage - 1);
+                                      _scrollListTop();
+                                    }
+                                  : null,
+                              onNext: safePage + 1 < totalPages
+                                  ? () {
+                                      setState(() => _page = safePage + 1);
+                                      _scrollListTop();
+                                    }
+                                  : null,
+                            ),
+                    );
+                  }
+
+                  if (lockViewport) {
+                    return Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 1220),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(22, 12, 22, 14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              header,
+                              const SizedBox(height: 10),
+                              controlBar,
+                              const SizedBox(height: 10),
+                              operationalStrip,
+                              const SizedBox(height: 10),
+                              Expanded(child: buildRosterWorkspace(fillHeight: true)),
+                            ],
+                          ),
+                        ),
                       ),
+                    );
+                  }
+
+                  return PageBody(
+                    maxWidth: 1220,
+                    children: [
+                      header,
+                      const SizedBox(height: 14),
+                      controlBar,
+                      const SizedBox(height: 12),
+                      operationalStrip,
+                      const SizedBox(height: 14),
+                      buildRosterWorkspace(fillHeight: false),
                     ],
                   );
                 },
               );
             },
-          ),
-        ],
+          );
+        },
       ),
     );
   }
@@ -1560,8 +1688,7 @@ class _PhilIriOperationalStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final colors = Theme.of(context).colorScheme;
     final pct = totalLearners == 0 ? 0 : ((assessedCount / totalLearners) * 100).round();
     final pendingCount = (totalLearners - assessedCount).clamp(0, totalLearners);
 
@@ -1573,276 +1700,49 @@ class _PhilIriOperationalStrip extends StatelessWidget {
             if (inProgressSessions > 0) '$inProgressSessions in progress',
           ].join(' · ');
 
-    int shareOf(int n) => totalLearners == 0 ? 0 : ((n / totalLearners) * 100).round();
-
-    Widget legendChip({
-      required Color dot,
-      required String label,
-      required int count,
-      required _PhilIriFilter targetFilter,
-      Color? emphasisColor,
-    }) {
-      return InkWell(
-        onTap: () => onSelectFilter(targetFilter),
-        borderRadius: BorderRadius.circular(8),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 9,
-                height: 9,
-                decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                '$count',
-                style: theme.textTheme.labelLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  color: emphasisColor ?? colors.onSurface,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-              const SizedBox(width: 4),
-              Text(
-                label,
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: colors.onSurfaceVariant,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              if (totalLearners > 0) ...[
-                const SizedBox(width: 4),
-                Text(
-                  '(${shareOf(count)}%)',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: colors.onSurfaceVariant.withValues(alpha: 0.8),
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ],
-          ),
+    return BasaDistributionSummaryCard(
+      heroValue: '$assessedCount/$totalLearners',
+      badgeLabel: '$pct% assessed',
+      badgeTone: pct == 100 ? StatusTone.good : StatusTone.neutral,
+      badgeIcon: pct == 100 ? Icons.check_circle_outline_rounded : Icons.how_to_reg_outlined,
+      stats: [
+        BasaDistributionStat(value: '$totalLearners', label: 'Total Learners'),
+        BasaDistributionStat(value: '$sessionsHeld', label: 'Sessions Held'),
+      ],
+      footnote: sessionBreakdown,
+      distributionTitle: '${round.label.toUpperCase()} READING PROFILE DISTRIBUTION',
+      calloutText: needsSupportCount > 0 ? '$needsSupportCount need support' : null,
+      calloutColor: colors.error,
+      totalCount: totalLearners,
+      segments: [
+        BasaDistributionSegment(
+          label: 'Independent',
+          count: independentCount,
+          color: colors.tertiary,
+          onTap: () => onSelectFilter(_PhilIriFilter.independent),
         ),
-      );
-    }
-
-    final leftZone = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Wrap(
-          spacing: 10,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text(
-              '$assessedCount/$totalLearners',
-              style: theme.textTheme.headlineMedium?.copyWith(
-                fontWeight: FontWeight.w800,
-                color: colors.onSurface,
-                letterSpacing: -0.5,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-            StatusChip(
-              '$pct% assessed',
-              tone: pct == 100 ? StatusTone.good : StatusTone.neutral,
-              icon: pct == 100 ? Icons.check_circle_outline_rounded : Icons.how_to_reg_outlined,
-              shrink: true,
-            ),
-          ],
+        BasaDistributionSegment(
+          label: 'Instructional',
+          count: instructionalCount,
+          color: colors.secondary,
+          onTap: () => onSelectFilter(_PhilIriFilter.instructional),
         ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 18,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '$totalLearners',
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-                const SizedBox(width: 5),
-                Text(
-                  'Total Learners',
-                  style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
-                ),
-              ],
-            ),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '$sessionsHeld',
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-                const SizedBox(width: 5),
-                Text(
-                  'Sessions Held',
-                  style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
-                ),
-              ],
-            ),
-          ],
+        BasaDistributionSegment(
+          label: 'Needs Support',
+          count: needsSupportCount,
+          color: colors.error,
+          emphasisColor: needsSupportCount > 0 ? colors.error : null,
+          onTap: () => onSelectFilter(_PhilIriFilter.needsSupport),
         ),
-        const SizedBox(height: 3),
-        Text(
-          sessionBreakdown,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
+        BasaDistributionSegment(
+          label: 'Pending',
+          count: pendingCount,
+          color: colors.outline,
+          barColor: colors.surfaceContainerHighest,
+          onTap: () => onSelectFilter(_PhilIriFilter.notAssessed),
+          showZero: false,
         ),
       ],
-    );
-
-    final rightZone = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text(
-              '${round.label.toUpperCase()} READING PROFILE DISTRIBUTION',
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: colors.onSurfaceVariant,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.7,
-              ),
-            ),
-            if (needsSupportCount > 0)
-              Text(
-                '$needsSupportCount need support',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: colors.error,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(999),
-          child: SizedBox(
-            height: 12,
-            child: totalLearners == 0
-                ? ColoredBox(color: colors.surfaceContainerHighest)
-                : Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (independentCount > 0)
-                        Expanded(
-                          flex: independentCount,
-                          child: ColoredBox(color: colors.tertiary),
-                        ),
-                      if (instructionalCount > 0)
-                        Expanded(
-                          flex: instructionalCount,
-                          child: ColoredBox(color: colors.secondary),
-                        ),
-                      if (needsSupportCount > 0)
-                        Expanded(
-                          flex: needsSupportCount,
-                          child: ColoredBox(color: colors.error),
-                        ),
-                      if (pendingCount > 0)
-                        Expanded(
-                          flex: pendingCount,
-                          child: ColoredBox(color: colors.surfaceContainerHighest),
-                        ),
-                    ],
-                  ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 10,
-          runSpacing: 4,
-          children: [
-            legendChip(
-              dot: colors.tertiary,
-              label: 'Independent',
-              count: independentCount,
-              targetFilter: _PhilIriFilter.independent,
-            ),
-            legendChip(
-              dot: colors.secondary,
-              label: 'Instructional',
-              count: instructionalCount,
-              targetFilter: _PhilIriFilter.instructional,
-            ),
-            legendChip(
-              dot: colors.error,
-              label: 'Needs Support',
-              count: needsSupportCount,
-              targetFilter: _PhilIriFilter.needsSupport,
-              emphasisColor: needsSupportCount > 0 ? colors.error : null,
-            ),
-            if (pendingCount > 0)
-              legendChip(
-                dot: colors.outline,
-                label: 'Pending',
-                count: pendingCount,
-                targetFilter: _PhilIriFilter.notAssessed,
-              ),
-          ],
-        ),
-      ],
-    );
-
-    return Material(
-      color: colors.surfaceContainerLow,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(BasaRadius.large),
-        side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.75)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            if (constraints.maxWidth >= 780) {
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  SizedBox(width: 290, child: leftZone),
-                  Container(
-                    width: 1,
-                    height: 68,
-                    margin: const EdgeInsets.symmetric(horizontal: 20),
-                    color: colors.outlineVariant.withValues(alpha: 0.6),
-                  ),
-                  Expanded(child: rightZone),
-                ],
-              );
-            }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                leftZone,
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  child: Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.6)),
-                ),
-                rightZone,
-              ],
-            );
-          },
-        ),
-      ),
     );
   }
 }
@@ -1850,6 +1750,7 @@ class _PhilIriOperationalStrip extends StatelessWidget {
 // ---- Unified Roster Surface (Toolbar + Hairline-Separated Learner Rows + Pagination) ----
 
 class _PhilIriRosterWorkspace extends StatelessWidget {
+  final bool fillHeight;
   final PhilIriRound round;
   final TextEditingController searchController;
   final String search;
@@ -1866,6 +1767,7 @@ class _PhilIriRosterWorkspace extends StatelessWidget {
   final Widget? footer;
 
   const _PhilIriRosterWorkspace({
+    this.fillHeight = false,
     required this.round,
     required this.searchController,
     required this.search,
@@ -1897,7 +1799,7 @@ class _PhilIriRosterWorkspace extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final narrow = constraints.maxWidth < 740;
@@ -2000,7 +1902,7 @@ class _PhilIriRosterWorkspace extends StatelessWidget {
             ),
           ),
           Divider(height: 1, thickness: 1, color: colors.outlineVariant.withValues(alpha: 0.6)),
-          body,
+          if (fillHeight) Expanded(child: body) else body,
           if (footer != null) ...[
             Divider(height: 1, thickness: 1, color: colors.outlineVariant.withValues(alpha: 0.6)),
             footer!,

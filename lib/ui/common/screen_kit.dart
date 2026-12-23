@@ -1568,3 +1568,314 @@ class _MonthRangeGrid extends StatelessWidget {
     );
   }
 }
+
+// ---- Unified Horizontal Split Summary & Distribution Card ----
+
+/// One secondary metric pair shown below the hero ratio on the left side of
+/// [BasaDistributionSummaryCard] (e.g. `42 Total Learners`).
+class BasaDistributionStat {
+  final String value;
+  final String label;
+  final Color? color;
+
+  const BasaDistributionStat({
+    required this.value,
+    required this.label,
+    this.color,
+  });
+}
+
+/// One proportional slice + legend chip on the right side of
+/// [BasaDistributionSummaryCard] (e.g. `● 15 Independent (36%)`).
+class BasaDistributionSegment {
+  final String label;
+  final int count;
+  final Color color;
+  final Color? barColor;
+  final Color? emphasisColor;
+  final bool selected;
+  final VoidCallback? onTap;
+  final bool showZero;
+
+  const BasaDistributionSegment({
+    required this.label,
+    required this.count,
+    required this.color,
+    this.barColor,
+    this.emphasisColor,
+    this.selected = false,
+    this.onTap,
+    this.showZero = true,
+  });
+}
+
+/// Shared horizontal split summary & distribution dashboard strip used across
+/// CRLA, Phil-IRI, GST, Learner Results, and ARAL screens for consistent
+/// visual hierarchy in both light and dark modes.
+class BasaDistributionSummaryCard extends StatelessWidget {
+  final String heroValue;
+  final String badgeLabel;
+  final StatusTone badgeTone;
+  final IconData? badgeIcon;
+  final List<BasaDistributionStat> stats;
+  final String? footnote;
+  final String distributionTitle;
+  final String? calloutText;
+  final Color? calloutColor;
+  final int totalCount;
+  final List<BasaDistributionSegment> segments;
+  final double leftWidth;
+
+  const BasaDistributionSummaryCard({
+    super.key,
+    required this.heroValue,
+    required this.badgeLabel,
+    this.badgeTone = StatusTone.neutral,
+    this.badgeIcon,
+    this.stats = const [],
+    this.footnote,
+    required this.distributionTitle,
+    this.calloutText,
+    this.calloutColor,
+    required this.totalCount,
+    required this.segments,
+    this.leftWidth = 290,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+
+    int shareOf(int n) => totalCount == 0 ? 0 : ((n / totalCount) * 100).round();
+
+    Widget buildLegendChip(BasaDistributionSegment seg) {
+      final inner = Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(color: seg.color, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              '${seg.count}',
+              style: theme.textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w800,
+                color: seg.emphasisColor ?? colors.onSurface,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            const SizedBox(width: 4),
+            Text(
+              seg.label,
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: colors.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            if (totalCount > 0) ...[
+              const SizedBox(width: 4),
+              Text(
+                '(${shareOf(seg.count)}%)',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: colors.onSurfaceVariant.withValues(alpha: 0.8),
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+
+      final decoration = BoxDecoration(
+        color: seg.selected ? colors.primaryContainer.withValues(alpha: 0.5) : Colors.transparent,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: seg.selected ? colors.primary : Colors.transparent),
+      );
+
+      if (seg.onTap == null) {
+        return Container(decoration: decoration, child: inner);
+      }
+      return InkWell(
+        onTap: seg.onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Container(decoration: decoration, child: inner),
+      );
+    }
+
+    final leftZone = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Wrap(
+          spacing: 10,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              heroValue,
+              style: theme.textTheme.headlineMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+                color: colors.onSurface,
+                letterSpacing: -0.5,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            StatusChip(
+              badgeLabel,
+              tone: badgeTone,
+              icon: badgeIcon,
+              shrink: true,
+            ),
+          ],
+        ),
+        if (stats.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 18,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              for (final st in stats)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      st.value,
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: st.color ?? colors.onSurface,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      st.label,
+                      style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ],
+        if (footnote != null && footnote!.trim().isNotEmpty) ...[
+          const SizedBox(height: 3),
+          Text(
+            footnote!,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
+          ),
+        ],
+      ],
+    );
+
+    final barSegments = [for (final s in segments) if (s.count > 0) s];
+    final legendSegments = [for (final s in segments) if (s.count > 0 || s.showZero || s.selected) s];
+
+    final rightZone = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              distributionTitle.toUpperCase(),
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: colors.onSurfaceVariant,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.7,
+              ),
+            ),
+            if (calloutText != null && calloutText!.trim().isNotEmpty)
+              Text(
+                calloutText!,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: calloutColor ?? colors.error,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: SizedBox(
+            height: 12,
+            child: totalCount == 0 || barSegments.isEmpty
+                ? ColoredBox(color: colors.surfaceContainerHighest)
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final seg in barSegments)
+                        Expanded(
+                          flex: seg.count,
+                          child: ColoredBox(color: seg.barColor ?? seg.color),
+                        ),
+                    ],
+                  ),
+          ),
+        ),
+        if (legendSegments.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 10,
+            runSpacing: 4,
+            children: [
+              for (final seg in legendSegments) buildLegendChip(seg),
+            ],
+          ),
+        ],
+      ],
+    );
+
+    return Material(
+      color: colors.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.75)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth >= 780) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  SizedBox(width: leftWidth, child: leftZone),
+                  Container(
+                    width: 1,
+                    height: 68,
+                    margin: const EdgeInsets.symmetric(horizontal: 20),
+                    color: colors.outlineVariant.withValues(alpha: 0.6),
+                  ),
+                  Expanded(child: rightZone),
+                ],
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                leftZone,
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: Divider(height: 1, color: colors.outlineVariant.withValues(alpha: 0.6)),
+                ),
+                rightZone,
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}

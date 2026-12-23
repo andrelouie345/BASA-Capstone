@@ -138,6 +138,7 @@ class _GstScreenState extends State<GstScreen> {
   bool _exporting = false;
 
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _tableScroll = ScrollController();
 
   @override
   void initState() {
@@ -149,7 +150,14 @@ class _GstScreenState extends State<GstScreen> {
   @override
   void dispose() {
     _searchController.dispose();
+    _tableScroll.dispose();
     super.dispose();
+  }
+
+  void _scrollTableTop() {
+    if (_tableScroll.hasClients) {
+      _tableScroll.jumpTo(0);
+    }
   }
 
   void _clearSearch() {
@@ -168,6 +176,7 @@ class _GstScreenState extends State<GstScreen> {
       _page = 0;
       _clearSearch();
     });
+    _scrollTableTop();
   }
 
   void _toggleSort(_GstSortColumn column) {
@@ -180,6 +189,7 @@ class _GstScreenState extends State<GstScreen> {
       }
       _page = 0;
     });
+    _scrollTableTop();
   }
 
   Future<void> _recordForLearner({
@@ -420,10 +430,10 @@ class _GstScreenState extends State<GstScreen> {
           ),
         ],
       ),
-      body: PageBody(
-        maxWidth: 1220,
-        children: [
-          LoadView<_GstWorkspaceData>(
+      body: LayoutBuilder(
+        builder: (context, viewport) {
+          final lockViewport = viewport.maxWidth >= 860 && viewport.maxHeight >= 520;
+          return LoadView<_GstWorkspaceData>(
             where: 'GstScreen',
             reloadKey: '$_year-$_workspaceReload',
             loadingLabel: 'Loading Grade 4–10 sections…',
@@ -498,8 +508,8 @@ class _GstScreenState extends State<GstScreen> {
               final schoolNameById = {for (final e in schoolById.entries) e.key: e.value.schoolName};
 
               if (data.allGstSections.isEmpty) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                return PageBody(
+                  maxWidth: 1220,
                   children: [
                     _GstWorkspaceHeader(
                       hierarchy: hierarchy,
@@ -522,54 +532,81 @@ class _GstScreenState extends State<GstScreen> {
 
               // When no section is selected or user toggled "Browse sections", show Quick-Pick Grid.
               if (selectedSection == null || _browsingSections) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                final header = _GstWorkspaceHeader(
+                  hierarchy: hierarchy,
+                  years: data.years,
+                  activeYear: data.activeYear,
+                  onYearChanged: (y) {
+                    _rememberedYear = y;
+                    _rememberedSectionId = null;
+                    setState(() {
+                      _year = y;
+                      _selectedSectionId = null;
+                      _browsingSections = false;
+                      _page = 0;
+                      _clearSearch();
+                    });
+                  },
+                  schools: superadmin && data.schools.length > 1 ? data.schools : const [],
+                  selectedSchoolId: _superadminSchoolId,
+                  onSchoolChanged: (id) => setState(() {
+                    _superadminSchoolId = id;
+                    _selectedSectionId = null;
+                    _page = 0;
+                  }),
+                  exportButton: null,
+                );
+                final controlBar = _GstSectionControlBar(
+                  sections: scopedSections,
+                  selected: selectedSection,
+                  schoolNames: multiSchool ? schoolNameById : null,
+                  browsingSections: true,
+                  onSectionChanged: (s) {
+                    if (s != null) _selectSection(s);
+                  },
+                  onToggleBrowse: selectedSection == null
+                      ? null
+                      : () => setState(() => _browsingSections = false),
+                );
+                final quickPick = _GstSectionQuickPickGrid(
+                  sections: scopedSections,
+                  selectedId: selectedSection?.id,
+                  learnerCounts: data.learnerCountsBySectionId,
+                  schoolNames: multiSchool ? schoolNameById : null,
+                  onPick: _selectSection,
+                );
+
+                if (lockViewport) {
+                  return Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1220),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(22, 12, 22, 14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            header,
+                            const SizedBox(height: 10),
+                            controlBar,
+                            const SizedBox(height: 12),
+                            Expanded(
+                              child: SingleChildScrollView(child: quickPick),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }
+
+                return PageBody(
+                  maxWidth: 1220,
                   children: [
-                    _GstWorkspaceHeader(
-                      hierarchy: hierarchy,
-                      years: data.years,
-                      activeYear: data.activeYear,
-                      onYearChanged: (y) {
-                        _rememberedYear = y;
-                        _rememberedSectionId = null;
-                        setState(() {
-                          _year = y;
-                          _selectedSectionId = null;
-                          _browsingSections = false;
-                          _page = 0;
-                          _clearSearch();
-                        });
-                      },
-                      schools: superadmin && data.schools.length > 1 ? data.schools : const [],
-                      selectedSchoolId: _superadminSchoolId,
-                      onSchoolChanged: (id) => setState(() {
-                        _superadminSchoolId = id;
-                        _selectedSectionId = null;
-                        _page = 0;
-                      }),
-                      exportButton: null,
-                    ),
+                    header,
                     const SizedBox(height: 12),
-                    _GstSectionControlBar(
-                      sections: scopedSections,
-                      selected: selectedSection,
-                      schoolNames: multiSchool ? schoolNameById : null,
-                      browsingSections: true,
-                      onSectionChanged: (s) {
-                        if (s != null) _selectSection(s);
-                      },
-                      onToggleBrowse: selectedSection == null
-                          ? null
-                          : () => setState(() => _browsingSections = false),
-                    ),
+                    controlBar,
                     const SizedBox(height: 14),
-                    _GstSectionQuickPickGrid(
-                      sections: scopedSections,
-                      selectedId: selectedSection?.id,
-                      learnerCounts: data.learnerCountsBySectionId,
-                      schoolNames: multiSchool ? schoolNameById : null,
-                      onPick: _selectSection,
-                    ),
+                    quickPick,
                   ],
                 );
               }
@@ -665,188 +702,251 @@ class _GstScreenState extends State<GstScreen> {
                       ? const <_GstRow>[]
                       : filteredRows.sublist(startIndex, endIndex);
 
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _GstWorkspaceHeader(
-                        hierarchy: hierarchy,
-                        years: data.years,
-                        activeYear: data.activeYear,
-                        onYearChanged: (y) {
-                          _rememberedYear = y;
-                          _rememberedSectionId = null;
-                          setState(() {
-                            _year = y;
-                            _selectedSectionId = null;
-                            _browsingSections = false;
-                            _page = 0;
-                            _clearSearch();
-                          });
-                        },
-                        schools: superadmin && data.schools.length > 1 ? data.schools : const [],
-                        selectedSchoolId: _superadminSchoolId,
-                        onSchoolChanged: (id) => setState(() {
-                          _superadminSchoolId = id;
-                          _selectedSectionId = null;
-                          _page = 0;
-                        }),
-                        exportButton: _GstExportButton(
-                          exporting: _exporting,
-                          enabled: filteredRows.isNotEmpty,
-                          onPressed: () => _exportExcel(
-                            section: currentSection,
-                            schoolName: currentSchoolName,
-                            filteredRows: filteredRows,
-                          ),
-                        ),
+                  final header = _GstWorkspaceHeader(
+                    hierarchy: hierarchy,
+                    years: data.years,
+                    activeYear: data.activeYear,
+                    onYearChanged: (y) {
+                      _rememberedYear = y;
+                      _rememberedSectionId = null;
+                      setState(() {
+                        _year = y;
+                        _selectedSectionId = null;
+                        _browsingSections = false;
+                        _page = 0;
+                        _clearSearch();
+                      });
+                      _scrollTableTop();
+                    },
+                    schools: superadmin && data.schools.length > 1 ? data.schools : const [],
+                    selectedSchoolId: _superadminSchoolId,
+                    onSchoolChanged: (id) {
+                      setState(() {
+                        _superadminSchoolId = id;
+                        _selectedSectionId = null;
+                        _page = 0;
+                      });
+                      _scrollTableTop();
+                    },
+                    exportButton: _GstExportButton(
+                      exporting: _exporting,
+                      enabled: filteredRows.isNotEmpty,
+                      onPressed: () => _exportExcel(
+                        section: currentSection,
+                        schoolName: currentSchoolName,
+                        filteredRows: filteredRows,
                       ),
-                      const SizedBox(height: 12),
-                      _GstSectionControlBar(
-                        sections: scopedSections,
-                        selected: currentSection,
-                        schoolNames: multiSchool ? schoolNameById : null,
-                        browsingSections: false,
-                        onSectionChanged: (s) {
-                          if (s != null) _selectSection(s);
-                        },
-                        onToggleBrowse: scopedSections.length > 1
-                            ? () => setState(() => _browsingSections = true)
-                            : null,
-                      ),
-                      const SizedBox(height: 12),
-                      _GstSummaryStrip(
-                        totalLearners: totalLearners,
-                        screenedCount: screenedCount,
-                        passedCount: passedCount,
-                        needsOralCount: needsOralCount,
-                        notScreenedCount: notScreenedCount,
-                      ),
-                      const SizedBox(height: 12),
-                      _GstWorkspaceCard(
-                        searchController: _searchController,
-                        search: _search,
-                        onSearchChanged: (v) => setState(() {
+                    ),
+                  );
+
+                  final controlBar = _GstSectionControlBar(
+                    sections: scopedSections,
+                    selected: currentSection,
+                    schoolNames: multiSchool ? schoolNameById : null,
+                    browsingSections: false,
+                    onSectionChanged: (s) {
+                      if (s != null) _selectSection(s);
+                    },
+                    onToggleBrowse: scopedSections.length > 1
+                        ? () => setState(() => _browsingSections = true)
+                        : null,
+                  );
+
+                  final summaryStrip = _GstSummaryStrip(
+                    totalLearners: totalLearners,
+                    screenedCount: screenedCount,
+                    passedCount: passedCount,
+                    needsOralCount: needsOralCount,
+                    notScreenedCount: notScreenedCount,
+                  );
+
+                  Widget buildWorkspaceCard({required bool fillHeight}) {
+                    return _GstWorkspaceCard(
+                      fillHeight: fillHeight,
+                      searchController: _searchController,
+                      search: _search,
+                      onSearchChanged: (v) {
+                        setState(() {
                           _search = v;
                           _page = 0;
-                        }),
-                        onClearSearch: () => setState(_clearSearch),
-                        statusFilter: _statusFilter,
-                        onStatusChanged: (f) => setState(() {
+                        });
+                        _scrollTableTop();
+                      },
+                      onClearSearch: () {
+                        setState(_clearSearch);
+                        _scrollTableTop();
+                      },
+                      statusFilter: _statusFilter,
+                      onStatusChanged: (f) {
+                        setState(() {
                           _statusFilter = f;
                           _page = 0;
-                        }),
-                        allCount: totalLearners,
-                        passedCount: passedCount,
-                        needsOralCount: needsOralCount,
-                        notScreenedCount: notScreenedCount,
-                        sortColumn: _sortColumn,
-                        sortAscending: _sortAscending,
-                        onSortColumn: _toggleSort,
-                        onToggleDirection: () => setState(() {
+                        });
+                        _scrollTableTop();
+                      },
+                      allCount: totalLearners,
+                      passedCount: passedCount,
+                      needsOralCount: needsOralCount,
+                      notScreenedCount: notScreenedCount,
+                      sortColumn: _sortColumn,
+                      sortAscending: _sortAscending,
+                      onSortColumn: _toggleSort,
+                      onToggleDirection: () {
+                        setState(() {
                           _sortAscending = !_sortAscending;
                           _page = 0;
-                        }),
-                        onRecordScore: sectionData.learners.isEmpty
-                            ? null
-                            : () => _recordPicker(
-                                section: currentSection,
-                                learners: sectionData.learners,
-                                rows: allRows,
-                              ),
-                        tableChild: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 180),
-                          child: KeyedSubtree(
-                            key: ValueKey<String>(
-                              'gst-${currentSection.id}-${_statusFilter.name}-${_sortColumn.name}-$_sortAscending-$safePage-$_rowsPerPage-${_search.trim()}',
+                        });
+                        _scrollTableTop();
+                      },
+                      onRecordScore: sectionData.learners.isEmpty
+                          ? null
+                          : () => _recordPicker(
+                              section: currentSection,
+                              learners: sectionData.learners,
+                              rows: allRows,
                             ),
-                            child: allRows.isEmpty
-                                ? const Padding(
-                                    padding: EdgeInsets.all(20),
-                                    child: EmptyNote(
-                                      'No learners enrolled in this section on this device yet.',
-                                      icon: Icons.people_outline_rounded,
+                      tableChild: allRows.isEmpty
+                          ? Center(
+                              child: SingleChildScrollView(
+                                padding: const EdgeInsets.all(20),
+                                child: const EmptyNote(
+                                  'No learners enrolled in this section on this device yet.',
+                                  icon: Icons.people_outline_rounded,
+                                ),
+                              ),
+                            )
+                          : filteredRows.isEmpty
+                          ? Center(
+                              child: SingleChildScrollView(
+                                padding: const EdgeInsets.all(20),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const EmptyNote(
+                                      'No learners match the current search or status filter.',
+                                      icon: Icons.search_off_rounded,
                                     ),
-                                  )
-                                : filteredRows.isEmpty
-                                ? Padding(
-                                    padding: const EdgeInsets.all(20),
-                                    child: Column(
-                                      children: [
-                                        const EmptyNote(
-                                          'No learners match the current search or status filter.',
-                                          icon: Icons.search_off_rounded,
-                                        ),
-                                        const SizedBox(height: 8),
-                                        TextButton.icon(
-                                          onPressed: () => setState(() {
-                                            _statusFilter = _GstStatusFilter.all;
-                                            _clearSearch();
-                                          }),
-                                          icon: const Icon(Icons.filter_alt_off_outlined, size: 18),
-                                          label: const Text('Reset filters'),
-                                        ),
-                                      ],
+                                    const SizedBox(height: 8),
+                                    TextButton.icon(
+                                      onPressed: () {
+                                        setState(() {
+                                          _statusFilter = _GstStatusFilter.all;
+                                          _clearSearch();
+                                        });
+                                        _scrollTableTop();
+                                      },
+                                      icon: const Icon(Icons.filter_alt_off_outlined, size: 18),
+                                      label: const Text('Reset filters'),
                                     ),
-                                  )
-                                : LayoutBuilder(
-                                    builder: (context, constraints) {
-                                      final isDesktop = constraints.maxWidth >= 780;
-                                      if (isDesktop) {
-                                        return _GstDesktopTable(
-                                          rows: pageRows,
-                                          sortColumn: _sortColumn,
-                                          sortAscending: _sortAscending,
-                                          onSort: _toggleSort,
-                                          onRecord: (r) => _recordForLearner(
-                                            section: currentSection,
-                                            student: r.student!,
-                                            previous: r.latest,
-                                            attemptCount: r.attemptCount,
-                                          ),
-                                          onRemove: (r) => _removeLatest(r.latest!, r.displayName),
-                                        );
-                                      }
-                                      return _GstMobileList(
-                                        rows: pageRows,
-                                        onRecord: (r) => _recordForLearner(
-                                          section: currentSection,
-                                          student: r.student!,
-                                          previous: r.latest,
-                                          attemptCount: r.attemptCount,
-                                        ),
-                                        onRemove: (r) => _removeLatest(r.latest!, r.displayName),
-                                      );
-                                    },
+                                  ],
+                                ),
+                              ),
+                            )
+                          : LayoutBuilder(
+                              builder: (context, constraints) {
+                                final isDesktop = constraints.maxWidth >= 780;
+                                if (isDesktop) {
+                                  return _GstDesktopTable(
+                                    rows: pageRows,
+                                    sortColumn: _sortColumn,
+                                    sortAscending: _sortAscending,
+                                    scrollable: fillHeight,
+                                    scrollController: fillHeight ? _tableScroll : null,
+                                    onSort: _toggleSort,
+                                    onRecord: (r) => _recordForLearner(
+                                      section: currentSection,
+                                      student: r.student!,
+                                      previous: r.latest,
+                                      attemptCount: r.attemptCount,
+                                    ),
+                                    onRemove: (r) => _removeLatest(r.latest!, r.displayName),
+                                  );
+                                }
+                                return _GstMobileList(
+                                  rows: pageRows,
+                                  onRecord: (r) => _recordForLearner(
+                                    section: currentSection,
+                                    student: r.student!,
+                                    previous: r.latest,
+                                    attemptCount: r.attemptCount,
                                   ),
-                          ),
-                        ),
-                        footer: filteredRows.isEmpty
-                            ? null
-                            : _GstPaginationBar(
-                                rowsPerPage: _rowsPerPage,
-                                pageSizes: _pageSizes,
-                                startIndex: startIndex,
-                                endIndex: endIndex,
-                                totalCount: filteredRows.length,
-                                page: safePage,
-                                totalPages: totalPages,
-                                onRowsPerPageChanged: (n) => setState(() {
+                                  onRemove: (r) => _removeLatest(r.latest!, r.displayName),
+                                );
+                              },
+                            ),
+                      footer: filteredRows.isEmpty
+                          ? null
+                          : _GstPaginationBar(
+                              rowsPerPage: _rowsPerPage,
+                              pageSizes: _pageSizes,
+                              startIndex: startIndex,
+                              endIndex: endIndex,
+                              totalCount: filteredRows.length,
+                              page: safePage,
+                              totalPages: totalPages,
+                              onRowsPerPageChanged: (n) {
+                                setState(() {
                                   _rowsPerPage = n;
                                   _page = 0;
-                                }),
-                                onPrev: safePage > 0 ? () => setState(() => _page = safePage - 1) : null,
-                                onNext: safePage + 1 < totalPages
-                                    ? () => setState(() => _page = safePage + 1)
-                                    : null,
-                              ),
+                                });
+                                _scrollTableTop();
+                              },
+                              onPrev: safePage > 0
+                                  ? () {
+                                      setState(() => _page = safePage - 1);
+                                      _scrollTableTop();
+                                    }
+                                  : null,
+                              onNext: safePage + 1 < totalPages
+                                  ? () {
+                                      setState(() => _page = safePage + 1);
+                                      _scrollTableTop();
+                                    }
+                                  : null,
+                            ),
+                    );
+                  }
+
+                  if (lockViewport) {
+                    return Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 1220),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(22, 12, 22, 14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              header,
+                              const SizedBox(height: 10),
+                              controlBar,
+                              const SizedBox(height: 10),
+                              summaryStrip,
+                              const SizedBox(height: 10),
+                              Expanded(child: buildWorkspaceCard(fillHeight: true)),
+                            ],
+                          ),
+                        ),
                       ),
+                    );
+                  }
+
+                  return PageBody(
+                    maxWidth: 1220,
+                    children: [
+                      header,
+                      const SizedBox(height: 12),
+                      controlBar,
+                      const SizedBox(height: 12),
+                      summaryStrip,
+                      const SizedBox(height: 12),
+                      buildWorkspaceCard(fillHeight: false),
                     ],
                   );
                 },
               );
             },
-          ),
-        ],
+          );
+        },
       ),
     );
   }
@@ -972,7 +1072,7 @@ class _GstWorkspaceHeader extends StatelessWidget {
               ),
             if (years.isNotEmpty)
               SizedBox(
-                width: 156,
+                width: 174,
                 child: DropdownButtonFormField<String>(
                   key: ValueKey<String?>(activeYear),
                   initialValue: activeYear,
@@ -1000,7 +1100,7 @@ class _GstWorkspaceHeader extends StatelessWidget {
         );
 
         return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
           decoration: BoxDecoration(
             color: colors.surfaceContainerLowest,
             borderRadius: BorderRadius.circular(BasaRadius.large),
@@ -1087,7 +1187,7 @@ class _GstSectionControlBar extends StatelessWidget {
         : '20-item scale (Grades 4–6)';
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       decoration: BoxDecoration(
         color: colors.surfaceContainerLow,
         borderRadius: BorderRadius.circular(BasaRadius.medium),
@@ -1397,7 +1497,7 @@ class _QuickPickSectionTile extends StatelessWidget {
   }
 }
 
-// ---- Slim 4-Metric Screening Summary Strip ----
+// ---- Unified Split Screening Summary & Distribution Card ----
 
 class _GstSummaryStrip extends StatelessWidget {
   final int totalLearners;
@@ -1416,178 +1516,45 @@ class _GstSummaryStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final ratio = totalLearners == 0 ? 0.0 : screenedCount / totalLearners;
-    final pct = (ratio * 100).round();
+    final colors = Theme.of(context).colorScheme;
+    final pct = totalLearners == 0 ? 0 : ((screenedCount / totalLearners) * 100).round();
 
-    final items = [
-      _SummarySegment(
-        icon: Icons.groups_outlined,
-        iconColor: colors.primary,
-        label: 'Total Learners',
-        value: '$totalLearners',
-        detail: totalLearners == 1 ? 'Enrolled in section' : 'Enrolled in section',
-      ),
-      _SummarySegment(
-        icon: Icons.fact_check_outlined,
-        iconColor: colors.primary,
-        label: 'Screened',
-        value: '$screenedCount / $totalLearners',
-        detail: '$pct% complete',
-        progress: ratio,
-      ),
-      _SummarySegment(
-        icon: Icons.check_circle_outline_rounded,
-        iconColor: colors.tertiary,
-        label: 'Passed (Exempt)',
-        value: '$passedCount',
-        valueColor: colors.tertiary,
-        detail: screenedCount == 0
-            ? 'No scores yet'
-            : '${((passedCount / screenedCount) * 100).round()}% of screened',
-      ),
-      _SummarySegment(
-        icon: Icons.record_voice_over_outlined,
-        iconColor: colors.secondary,
-        label: 'Needs Oral Reading',
-        value: '$needsOralCount',
-        valueColor: colors.secondary,
-        detail: '$notScreenedCount not yet screened',
-      ),
-    ];
-
-    return Container(
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(BasaRadius.medium),
-        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.7)),
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          if (constraints.maxWidth >= 780) {
-            return IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (var i = 0; i < items.length; i++) ...[
-                    if (i > 0) VerticalDivider(width: 1, thickness: 1, color: colors.outlineVariant.withValues(alpha: 0.55)),
-                    Expanded(child: items[i]),
-                  ],
-                ],
-              ),
-            );
-          }
-          return Column(
-            children: [
-              IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(child: items[0]),
-                    VerticalDivider(width: 1, thickness: 1, color: colors.outlineVariant.withValues(alpha: 0.55)),
-                    Expanded(child: items[1]),
-                  ],
-                ),
-              ),
-              Divider(height: 1, thickness: 1, color: colors.outlineVariant.withValues(alpha: 0.55)),
-              IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(child: items[2]),
-                    VerticalDivider(width: 1, thickness: 1, color: colors.outlineVariant.withValues(alpha: 0.55)),
-                    Expanded(child: items[3]),
-                  ],
-                ),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _SummarySegment extends StatelessWidget {
-  final IconData icon;
-  final Color iconColor;
-  final String label;
-  final String value;
-  final Color? valueColor;
-  final String detail;
-  final double? progress;
-
-  const _SummarySegment({
-    required this.icon,
-    required this.iconColor,
-    required this.label,
-    required this.value,
-    this.valueColor,
-    required this.detail,
-    this.progress,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 15, color: iconColor),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  label,
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: colors.onSurfaceVariant,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            value,
-            style: theme.textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.w800,
-              color: valueColor ?? colors.onSurface,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          const SizedBox(height: 4),
-          if (progress != null) ...[
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: progress!.clamp(0.0, 1.0),
-                minHeight: 4,
-                backgroundColor: colors.surfaceContainerHighest,
-                color: colors.primary,
-              ),
-            ),
-            const SizedBox(height: 4),
-          ],
-          Text(
-            detail,
-            style: theme.textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ],
-      ),
+    return BasaDistributionSummaryCard(
+      heroValue: '$screenedCount / $totalLearners',
+      badgeLabel: '$pct% screened',
+      badgeTone: pct == 100 && totalLearners > 0 ? StatusTone.good : StatusTone.neutral,
+      badgeIcon: pct == 100 && totalLearners > 0
+          ? Icons.check_circle_outline_rounded
+          : Icons.fact_check_outlined,
+      stats: [
+        BasaDistributionStat(value: '$totalLearners', label: 'Total Learners'),
+        BasaDistributionStat(value: '$screenedCount', label: 'Screened'),
+      ],
+      footnote: '$passedCount passed · $needsOralCount oral reading · $notScreenedCount not screened',
+      distributionTitle: 'GST SCREENING OUTCOME DISTRIBUTION',
+      calloutText: needsOralCount > 0 ? '$needsOralCount need oral reading' : null,
+      calloutColor: colors.secondary,
+      totalCount: totalLearners,
+      segments: [
+        BasaDistributionSegment(
+          label: 'Passed (Exempt)',
+          count: passedCount,
+          color: colors.tertiary,
+        ),
+        BasaDistributionSegment(
+          label: 'Needs Oral Reading',
+          count: needsOralCount,
+          color: colors.secondary,
+          emphasisColor: needsOralCount > 0 ? colors.secondary : null,
+        ),
+        BasaDistributionSegment(
+          label: 'Not Screened',
+          count: notScreenedCount,
+          color: colors.outline,
+          barColor: colors.surfaceContainerHighest,
+          showZero: false,
+        ),
+      ],
     );
   }
 }
@@ -1595,6 +1562,7 @@ class _SummarySegment extends StatelessWidget {
 // ---- Main Workspace Card (Toolbar + Table/List + Pagination) ----
 
 class _GstWorkspaceCard extends StatelessWidget {
+  final bool fillHeight;
   final TextEditingController searchController;
   final String search;
   final ValueChanged<String> onSearchChanged;
@@ -1614,6 +1582,7 @@ class _GstWorkspaceCard extends StatelessWidget {
   final Widget? footer;
 
   const _GstWorkspaceCard({
+    this.fillHeight = false,
     required this.searchController,
     required this.search,
     required this.onSearchChanged,
@@ -1656,7 +1625,7 @@ class _GstWorkspaceCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final narrow = constraints.maxWidth < 740;
@@ -1771,7 +1740,7 @@ class _GstWorkspaceCard extends StatelessWidget {
             ),
           ),
           Divider(height: 1, thickness: 1, color: colors.outlineVariant.withValues(alpha: 0.6)),
-          tableChild,
+          if (fillHeight) Expanded(child: tableChild) else tableChild,
           if (footer != null) ...[
             Divider(height: 1, thickness: 1, color: colors.outlineVariant.withValues(alpha: 0.6)),
             footer!,
@@ -1788,6 +1757,8 @@ class _GstDesktopTable extends StatelessWidget {
   final List<_GstRow> rows;
   final _GstSortColumn sortColumn;
   final bool sortAscending;
+  final bool scrollable;
+  final ScrollController? scrollController;
   final ValueChanged<_GstSortColumn> onSort;
   final ValueChanged<_GstRow> onRecord;
   final ValueChanged<_GstRow> onRemove;
@@ -1796,6 +1767,8 @@ class _GstDesktopTable extends StatelessWidget {
     required this.rows,
     required this.sortColumn,
     required this.sortAscending,
+    this.scrollable = false,
+    this.scrollController,
     required this.onSort,
     required this.onRecord,
     required this.onRemove,
@@ -1868,14 +1841,36 @@ class _GstDesktopTable extends StatelessWidget {
             ],
           ),
         ),
-        for (var i = 0; i < rows.length; i++) ...[
-          if (i > 0) Divider(height: 1, thickness: 1, color: colors.outlineVariant.withValues(alpha: 0.45)),
-          _GstDesktopRow(
-            row: rows[i],
-            onRecord: rows[i].student == null ? null : () => onRecord(rows[i]),
-            onRemove: rows[i].canRemoveLatest ? () => onRemove(rows[i]) : null,
-          ),
-        ],
+        if (scrollable)
+          Expanded(
+            child: Scrollbar(
+              controller: scrollController,
+              thumbVisibility: true,
+              child: ListView.separated(
+                controller: scrollController,
+                itemCount: rows.length,
+                separatorBuilder: (context, index) => Divider(
+                  height: 1,
+                  thickness: 1,
+                  color: colors.outlineVariant.withValues(alpha: 0.45),
+                ),
+                itemBuilder: (context, i) => _GstDesktopRow(
+                  row: rows[i],
+                  onRecord: rows[i].student == null ? null : () => onRecord(rows[i]),
+                  onRemove: rows[i].canRemoveLatest ? () => onRemove(rows[i]) : null,
+                ),
+              ),
+            ),
+          )
+        else
+          for (var i = 0; i < rows.length; i++) ...[
+            if (i > 0) Divider(height: 1, thickness: 1, color: colors.outlineVariant.withValues(alpha: 0.45)),
+            _GstDesktopRow(
+              row: rows[i],
+              onRecord: rows[i].student == null ? null : () => onRecord(rows[i]),
+              onRemove: rows[i].canRemoveLatest ? () => onRemove(rows[i]) : null,
+            ),
+          ],
       ],
     );
   }

@@ -23,6 +23,8 @@ import '../theme/basa_theme.dart';
 import 'aral_common.dart';
 import 'learner_aral_screen.dart';
 
+export 'tutors_screen.dart' show AralTutorsScreen;
+
 /// The admin build's class changes. Each returns true when something changed.
 abstract class AralClassEditor {
   const AralClassEditor();
@@ -2882,84 +2884,6 @@ class _DetailTabPill extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// Tutors (docs/handoff/screens/aral.md): the school's tutors with their
-/// classes and active learners.
-class AralTutorsScreen extends StatefulWidget {
-  const AralTutorsScreen({super.key});
-
-  @override
-  State<AralTutorsScreen> createState() => _AralTutorsScreenState();
-}
-
-class _AralTutorsScreenState extends State<AralTutorsScreen> {
-  String? _year;
-  String _filter = '';
-
-  @override
-  Widget build(BuildContext context) {
-    final schoolId = mySchoolId(context);
-    return Scaffold(
-      appBar: AppBar(title: const Text('ARAL tutors')),
-      body: schoolId == null
-          ? const NeedsSchoolNote()
-          : PageBody(
-              children: [
-                FilterBar(children: [
-                  SchoolYearPicker(value: _year, onChanged: (y) => setState(() => _year = y)),
-                  if (_year != null) SearchField(label: 'Search name or email', onChanged: (v) => setState(() => _filter = v)),
-                ]),
-                if (_year != null)
-                  LoadView<List<({User tutor, int classes, int activeLearners})>>(
-                    where: 'AralTutors',
-                    reloadKey: _year,
-                    load: (vms) => vms.aral.tutors(schoolId: schoolId, schoolYear: _year!),
-                    builder: (context, list, _) {
-                      if (list.isEmpty) return const EmptyNote('No tutors at this school.', icon: Icons.badge_outlined);
-                      final shown = list.where((t) => matchesSearch(_filter, [t.tutor.fullName, t.tutor.email])).toList();
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          StatGrid(tiles: [
-                            StatTile(label: 'Tutors', value: '${list.length}', icon: Icons.badge_outlined),
-                            StatTile(
-                              label: 'Classes',
-                              value: '${list.fold<int>(0, (n, t) => n + t.classes)}',
-                              icon: Icons.class_outlined,
-                            ),
-                            StatTile(
-                              label: 'Active learners',
-                              value: '${list.fold<int>(0, (n, t) => n + t.activeLearners)}',
-                              icon: Icons.groups_outlined,
-                            ),
-                          ]),
-                          const SizedBox(height: 16),
-                          if (shown.isEmpty)
-                            const EmptyNote('No tutors match.', icon: Icons.search_off)
-                          else
-                            ListCard(children: [
-                              for (final t in shown)
-                                ListRow(
-                                  leading: UserAvatar(user: t.tutor),
-                                  title: t.tutor.fullName.isEmpty ? t.tutor.email : t.tutor.fullName,
-                                  subtitle: '${t.classes} class(es) · ${t.activeLearners} active learner(s)',
-                                  trailing: [
-                                    StatusChip(
-                                      t.classes == 0 ? 'no class' : 'teaching',
-                                      tone: t.classes == 0 ? StatusTone.neutral : StatusTone.good,
-                                    ),
-                                  ],
-                                ),
-                            ]),
-                        ],
-                      );
-                    },
-                  ),
-              ],
-            ),
     );
   }
 }
